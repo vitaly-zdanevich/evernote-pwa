@@ -136,6 +136,19 @@ test('list shows notes with notebook and tags', async ({ page }) => {
 	await expect(rows.nth(1)).toContainText('Kitchen');
 });
 
+test('top bar scrolls away with long notes', async ({ page }) => {
+	await seed(page, { notes: [note('g1', 'Long note', '<div style="height: 1400px;">Tall block</div>')] });
+	await page.goto('/#n/g1');
+	await page.locator('.body div[style*="height"]').waitFor({ state: 'attached' });
+
+	const header = page.locator('header');
+	expect(await header.evaluate((el) => getComputedStyle(el).position)).toBe('static');
+	await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(1000);
+	await page.evaluate(() => window.scrollTo(0, 260));
+	await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+	await expect.poll(() => header.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThan(0);
+});
+
 test('editor renders every formatting kind we have regressed on', async ({ page }) => {
 	const body =
 		'<h1>Big heading</h1>' +
