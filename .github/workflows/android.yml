@@ -1,6 +1,11 @@
 name: Android APK
 
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**']
+    # Tags created for CI prereleases have their own build already.
+    tags-ignore: ['ci-*']
+  pull_request:
 
 permissions:
   contents: read
@@ -14,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         # A push can contain several commits. PRs and pushes of existing refs have a single head.
-        commit: ${{ github.event.commits[0].id && github.event.commits.*.id || fromJSON(format('["{0}"]', github.event.pull_request.head.sha || github.sha)) }}
+        commit: ${{ github.ref_type == 'branch' && github.event.commits[0].id && github.event.commits.*.id || fromJSON(format('["{0}"]', github.event.pull_request.head.sha || github.sha)) }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -48,6 +53,40 @@ jobs:
         run: cp android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/evernote-pwa-$COMMIT.apk"
       - uses: actions/upload-artifact@v7
         with:
+          name: evernote-pwa-${{ matrix.commit }}.apk
           path: ${{ runner.temp }}/evernote-pwa-${{ matrix.commit }}.apk
           archive: false
           if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: apk
+    # Publish the APKs that built, even if another commit in the push failed.
+    if: ${{ !cancelled() && github.event_name == 'push' && !github.event.deleted }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: write
+    concurrency:
+      group: android-release-${{ github.ref_type == 'tag' && github.ref || github.run_id }}
+      cancel-in-progress: false
+    steps:
+      # APKs are ZIP-format files. Keep their Android signatures intact.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: evernote-pwa-*.apk
+          path: apks
+          merge-multiple: true
+          skip-decompress: true
+      - name: Publish the signed APKs to GitHub Releases
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6, Node 24
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('ci-{0}', github.run_id) }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ github.ref_type == 'branch' && format('Android build {0}', github.run_number) || '' }}
+          prerelease: ${{ github.ref_type == 'branch' }}
+          make_latest: ${{ github.ref_type == 'branch' && 'false' || 'legacy' }}
+          files: apks/evernote-pwa-*.apk
+          fail_on_unmatched_files: true
+          # A retry keeps the APK that people have already downloaded.
+          overwrite_files: false

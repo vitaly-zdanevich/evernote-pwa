@@ -29,7 +29,7 @@ View and edit your latest Evernote notes in the browser PWA or the Android app. 
 
 ## Android
 
-Open a green [Android APK workflow run](https://github.com/vitaly-zdanevich/evernote-pwa/actions/workflows/android.yml), download `evernote-pwa-<commit>.apk` from **Artifacts**, and install it on Android 8.0 or later with Android System WebView 83 or newer. The app opens offline and connects directly to Evernote for notes, edits and attachments. Each client keeps its own token, cached notes and pending edits.
+Open [Releases](https://github.com/vitaly-zdanevich/evernote-pwa/releases), expand **Assets**, and download `evernote-pwa-<commit>.apk`. Install it on Android 8.0 or later with Android System WebView 83 or newer. The app opens offline and connects directly to Evernote for notes, edits and attachments. Each client keeps its own token, cached notes and pending edits.
 
 For a local build, use Node.js 24 or later, JDK 21 and Android SDK Platform 37 with Build Tools 36.0.0. Set `ANDROID_HOME` to your SDK directory.
 
@@ -102,7 +102,9 @@ npm run icons      # regenerate PNG icons/splashes from public/icons/icon.svg
 
 ## Deploy
 
-The Android workflow builds an installable debug APK for each pushed commit and for pull requests. Web CI runs lint, typecheck, unit tests, Playwright and the PWA build on pushes to `main` and on pull requests. A push to `main` that changes `"version"` in `package.json` is deployed to GitHub Pages.
+The [Android workflow](https://github.com/vitaly-zdanevich/evernote-pwa/actions/workflows/android.yml) keeps each signed APK under **Artifacts**. A branch push also publishes a prerelease with one APK for each commit that built successfully. A pushed release tag publishes its APK under that tag on [Releases](https://github.com/vitaly-zdanevich/evernote-pwa/releases). Pull request APKs are available under **Artifacts**.
+
+Web CI runs lint, typecheck, unit tests, Playwright and the PWA build on pushes to `main` and on pull requests. A push to `main` that changes `"version"` in `package.json` is deployed to GitHub Pages.
 
 ## Notes on sync semantics (proof of concept)
 
