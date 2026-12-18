@@ -1,6 +1,7 @@
 import { enmlToHtml, htmlToEnml } from '../enml';
 import type { XmlNode } from '../enml';
 import { md5Hex } from '../md5';
+import { isAndroidBuild } from '../transport';
 import * as store from '../store';
 import * as sync from '../sync';
 import { clear, el } from './dom';
@@ -582,7 +583,7 @@ function settingsView(): HTMLElement {
 			token.type = show.checked ? 'text' : 'password';
 		},
 	});
-	const apiBase = el('input', {
+	const apiBase = isAndroidBuild ? null : el('input', {
 		class: 'field',
 		type: 'url',
 		value: s.apiBase,
@@ -601,9 +602,9 @@ function settingsView(): HTMLElement {
 		el('label', {}, 'Evernote token'),
 		token,
 		el('label', { class: 'check' }, show, ' show token'),
-		el('label', {}, 'API base URL'),
+		apiBase && el('label', {}, 'API base URL'),
 		apiBase,
-		el(
+		apiBase && el(
 			'p',
 			{ class: 'hint' },
 			'Browsers cannot call the Evernote API directly (no CORS headers), so point this at your own tiny proxy — see the ',
@@ -618,7 +619,7 @@ function settingsView(): HTMLElement {
 				onclick: () => {
 					store.saveSettings({
 						token: token.value.trim(),
-						apiBase: apiBase.value.trim().replace(/\/+$/, ''),
+						apiBase: apiBase?.value.trim().replace(/\/+$/, '') ?? '',
 					});
 					store.setNoteStoreUrl('');
 					location.hash = '';

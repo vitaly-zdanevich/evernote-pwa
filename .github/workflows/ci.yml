@@ -11,15 +11,16 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     outputs:
       deploy: ${{ steps.ver.outputs.deploy }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 2
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run lint
@@ -36,23 +37,24 @@ jobs:
           else
             echo "deploy=no" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         if: github.event_name == 'push' && steps.ver.outputs.deploy == 'yes'
         with:
           path: dist
 
   e2e:
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium webkit
       - run: npx playwright test
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-report
@@ -62,6 +64,7 @@ jobs:
     needs: [check, e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.check.outputs.deploy == 'yes'
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     permissions:
       pages: write
       id-token: write
@@ -73,4 +76,4 @@ jobs:
       cancel-in-progress: true
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

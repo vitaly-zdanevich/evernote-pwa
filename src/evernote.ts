@@ -3,6 +3,7 @@
 
 import { MSG_EXCEPTION, T, ThriftReader, ThriftWriter, num, str, structField } from './thrift';
 import type { TStruct } from './thrift';
+import { evernoteHttpsUrl, isAndroidBuild, postEvernote } from './transport';
 
 export interface NoteMeta {
 	guid: string;
@@ -71,11 +72,7 @@ async function call(
 	w.messageBegin(method, ++seq);
 	writeArgs(w);
 	w.stop();
-	const res = await fetch(url, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/x-thrift' },
-		body: w.bytes(),
-	});
+	const res = await postEvernote(url, w.bytes());
 	if (!res.ok) throw new EvernoteError(`Evernote HTTP ${res.status}`);
 	const r = new ThriftReader(await res.arrayBuffer());
 	const msg = r.messageBegin();
@@ -89,15 +86,21 @@ async function call(
 }
 
 /**
- * UserStore.getUserUrls, rewritten onto `apiBase` so every request keeps
- * going through the same origin/CORS proxy.
+ * Discover the account's NoteStore. Android uses Evernote's returned shard
+ * directly. Browsers route the same path through their configured API base.
  */
 export async function fetchNoteStoreUrl(apiBase: string, token: string): Promise<string> {
-	const reply = await call(apiBase + '/edam/user', 'getUserUrls', (w) => {
+	const base = isAndroidBuild ? 'https://www.evernote.com' : apiBase;
+	const reply = await call(base + '/edam/user', 'getUserUrls', (w) => {
 		w.field(T.STRING, 1).string(token);
 	});
 	const direct = str(structField(reply.get(0), 1));
 	if (!direct) throw new EvernoteError('Evernote returned no note store URL');
+	if (isAndroidBuild) {
+		const endpoint = evernoteHttpsUrl(direct);
+		if (!endpoint) throw new EvernoteError('Invalid Evernote note store URL');
+		return endpoint;
+	}
 	return apiBase + new URL(direct).pathname;
 }
 
@@ -274,7 +277,7 @@ export async function getResourceMeta(
 /**
  * Downloads resource bytes over the shard web API — the documented way to
  * read resource contents outside Thrift: POST auth=<token> to .../res/<guid>.
- * The URL is derived from the note store URL, so it uses the same CORS proxy.
+ * The resource request uses the same shard and transport as its note.
  */
 export async function fetchResourceBlob(
 	noteStoreUrl: string,
@@ -283,11 +286,7 @@ export async function fetchResourceBlob(
 	mime: string,
 ): Promise<Blob> {
 	const url = noteStoreUrl.replace(/\/notestore$/, '/res/') + resourceGuid;
-	const res = await fetch(url, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-		body: 'auth=' + encodeURIComponent(token),
-	});
+	const res = await postEvernote(url, 'auth=' + encodeURIComponent(token));
 	if (!res.ok) throw new EvernoteError(`Resource HTTP ${res.status}`);
 	// typed from the resource metadata: proxies may not relay the content type
 	return new Blob([await res.arrayBuffer()], { type: mime });

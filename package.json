@@ -1,11 +1,14 @@
 {
 	"name": "evernote-pwa",
-	"version": "0.7.1",
+	"version": "0.8.0",
 	"private": true,
 	"type": "module",
 	"scripts": {
 		"dev": "vite",
 		"build": "vite build && node scripts/postbuild.mjs",
+		"android:web": "vite build --mode android --outDir dist-android",
+		"android:sync": "npm run android:web && cap sync android",
+		"android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug",
 		"preview": "vite preview",
 		"lint": "eslint .",
 		"typecheck": "tsc --noEmit",
@@ -14,9 +17,11 @@
 		"e2e": "playwright test"
 	},
 	"devDependencies": {
+		"@capacitor/cli": "9.2.0",
 		"@eslint/js": "^9.17.0",
 		"@playwright/test": "^1.61.1",
 		"@types/node": "^26.1.1",
+		"acorn": "^8.17.0",
 		"eslint": "^9.17.0",
 		"html-minifier-terser": "^7.2.0",
 		"sharp": "^0.33.5",
@@ -24,5 +29,11 @@
 		"typescript-eslint": "^8.18.1",
 		"vite": "^6.0.6",
 		"vitest": "^3.0.5"
+	},
+	"dependencies": {
+		"@capacitor/android": "9.2.0",
+		"@capacitor/app": "9.0.2",
+		"@capacitor/core": "9.2.0",
+		"base64-js": "1.5.1"
 	}
 }

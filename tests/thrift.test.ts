@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { MSG_CALL, T, ThriftReader, ThriftWriter } from '../src/thrift';
+import { MSG_CALL, MSG_REPLY, T, ThriftReader, ThriftWriter } from '../src/thrift';
 
 describe('thrift binary protocol', () => {
+	it('writes a strict call and reads the corresponding binary reply', () => {
+		const call = Uint8Array.of(0x80, 0x01, 0, MSG_CALL, 0, 0, 0, 1, 0x78, 0, 0, 0, 7);
+		expect(new ThriftWriter().messageBegin('x', 7).bytes()).toEqual(call);
+		const reply = call.slice();
+		reply[3] = MSG_REPLY;
+		expect(new ThriftReader(reply).messageBegin()).toEqual({ name: 'x', type: MSG_REPLY, seqid: 7 });
+	});
+
 	it('round-trips a call message with a nested struct', () => {
 		const w = new ThriftWriter();
 		w.messageBegin('getNote', 7);

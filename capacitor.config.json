@@ -1,0 +1,6 @@
+{
+	"appId": "io.github.vitaly_zdanevich.evernotepwa",
+	"appName": "Evernote PWA",
+	"webDir": "dist-android",
+	"loggingBehavior": "none"
+}

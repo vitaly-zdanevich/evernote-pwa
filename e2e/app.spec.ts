@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import { preview } from 'vite';
 import { T, ThriftReader, ThriftWriter } from '../src/thrift';
 
 const PROLOG =
@@ -116,6 +117,30 @@ test('boots to the token hint on pure black', async ({ page }) => {
 	await expect(page.getByRole('button', { name: 'New note' })).toBeVisible();
 	const bg = await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
 	expect(bg).toBe('rgb(0, 0, 0)');
+});
+
+test.describe('offline browser PWA', () => {
+	test.use({ serviceWorkers: 'allow' });
+
+	test('reopens the cached shell and keeps the browser proxy setting', async ({ page }) => {
+		// Shut down this origin so both browser engines exercise a real network failure.
+		const server = await preview({ preview: { host: '127.0.0.1', port: 0 }, logLevel: 'silent' });
+		try {
+			await page.goto(server.resolvedUrls!.local[0]);
+			await page.evaluate(async () => {
+				await navigator.serviceWorker.ready;
+				if (!navigator.serviceWorker.controller) {
+					await new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
+				}
+				localStorage.setItem('en_settings', JSON.stringify({ token: '', apiBase: 'https://mock-proxy.test' }));
+			});
+		} finally {
+			await server.close();
+		}
+		await page.reload();
+		await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+		await expect(page.getByLabel('API base URL')).toHaveValue('https://mock-proxy.test');
+	});
 });
 
 test('list shows notes with notebook and tags', async ({ page }) => {

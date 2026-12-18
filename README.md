@@ -1,13 +1,13 @@
 # Evernote PWA
 
-Minimal proof-of-concept PWA to view and edit your latest Evernote notes.
+View and edit your latest Evernote notes in the browser PWA or the Android app. Both clients share the editor, offline storage and sync logic.
 
 **Live:** https://vitaly-zdanevich.github.io/evernote-pwa/
 
 - Loads the **20 latest edited** notes.
 - **Create notes** with the **+** button — works offline too; a new note reaches the server on its first edit, and untouched empty notes are quietly discarded.
 - Simple editor: note title plus **bold**/*italic* buttons that appear when text is selected.
-- **Images** in notes are displayed, fetched lazily through the proxy and cached in IndexedDB for offline reopening; other attachment types show a placeholder and survive edits untouched.
+- **Images** in notes are fetched lazily and cached in IndexedDB for offline reopening; other attachment types show a placeholder and survive edits untouched.
 - **Tables** render with a visible cell grid (even old unstyled ones) and scroll horizontally when they are wider than the screen; they round-trip untouched on save, styles, colspans, colgroups and all.
 - **Code blocks** (Evernote's `-en-codeblock`, plus clipped `pre`/`code`) render dark-gray in monospace; the proprietary style marker round-trips byte-for-byte.
 - **Audio attachments** play in a native `<audio>` player (fetched and cached like images); the player is display-only and never touches the saved note.
@@ -17,15 +17,29 @@ Minimal proof-of-concept PWA to view and edit your latest Evernote notes.
 - Each note shows its **notebook and tags** in the list and the editor; **tags are editable** in the editor (comma-separated — missing tags are created by the server automatically, an empty field removes all tags), and the **notebook is a native picker** over the cached notebook list — picking one moves the note on the next sync; new notes can be created straight into a chosen notebook.
 - **Pull to refresh** on the list; refreshes are cheap anyway — one `getSyncState` call skips the whole pull when nothing changed server-side.
 - **Syncs after every edit** (1 s debounce). Indicator dot: 🟠 orange = syncing, 🟢 green = synced, 🔴 red = failed (auto-retries).
-- **Offline**: the app shell is served by a service worker and note contents are cached locally; edits made offline upload when the connection returns.
+- **Offline**: the PWA caches its shell with a service worker. Android bundles the shell in the APK. Both cache notes locally and upload offline edits when the connection returns.
 - Dark theme follows `prefers-color-scheme`, with a pure `#000` background (OLED-friendly).
-- No framework, no runtime dependencies — a hand-rolled ~200-line Thrift binary protocol client talks to the EDAM API directly. Whole app is ~6 kB gzipped, minified, targets iOS 15 Safari.
+- The browser build targets iOS 15 Safari and uses a small Thrift client with no runtime dependencies. Android sends the same Thrift messages using Capacitor's native HTTP client.
 
 ## Setup
 
 1. Open the app → ⚙ Settings.
 2. Paste your Evernote **token**. Evernote no longer issues new developer tokens, so reuse the token of an already-authorized app (for example one obtained through [Reeknote](https://github.com/vitaly-zdanevich/reeknote) or [evernote-backup](https://github.com/vzhd1701/evernote-backup)).
-3. Set **API base URL** to your CORS proxy (below).
+3. In the hosted PWA, set **API base URL** to your CORS proxy (below). In the Android app, save the token to connect directly to Evernote.
+
+## Android
+
+Open a green [Android APK workflow run](https://github.com/vitaly-zdanevich/evernote-pwa/actions/workflows/android.yml), download `evernote-pwa-<commit>.apk` from **Artifacts**, and install it on Android 8.0 or later with Android System WebView 83 or newer. The app opens offline and connects directly to Evernote for notes, edits and attachments. Each client keeps its own token, cached notes and pending edits.
+
+For a local build, use Node.js 24 or later, JDK 21 and Android SDK Platform 37 with Build Tools 36.0.0. Set `ANDROID_HOME` to your SDK directory.
+
+```sh
+npm ci
+npm run android:apk
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Local builds reuse your Android debug signing key. For in-place updates from CI on the default branch, set the repository secret `ANDROID_DEBUG_KEYSTORE_BASE64` to the base64 contents of your standard Android debug keystore (`~/.android/debug.keystore`). Without that secret, each fresh runner generates its own debug key. Android requires matching keys to update an installed app and retain its data. [Android app signing](https://developer.android.com/studio/publish/app-signing) · [Capacitor Android](https://capacitorjs.com/docs/android) · [Native HTTP](https://capacitorjs.com/docs/apis/http)
 
 ## CORS proxy
 
@@ -88,7 +102,7 @@ npm run icons      # regenerate PNG icons/splashes from public/icons/icon.svg
 
 ## Deploy
 
-CI runs lint, typecheck, tests and the build on every push and PR. A push to `main` that changes `"version"` in `package.json` is deployed to GitHub Pages.
+The Android workflow builds an installable debug APK for each pushed commit and for pull requests. Web CI runs lint, typecheck, unit tests, Playwright and the PWA build on pushes to `main` and on pull requests. A push to `main` that changes `"version"` in `package.json` is deployed to GitHub Pages.
 
 ## Notes on sync semantics (proof of concept)
 

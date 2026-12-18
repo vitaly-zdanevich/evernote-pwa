@@ -6,14 +6,26 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
 	version: string;
 };
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
 	base: './',
 	define: {
 		__APP_VERSION__: JSON.stringify(pkg.version),
 	},
+	plugins: [{
+		name: 'android-content-security-policy',
+		apply: (_config, env) => env.mode === 'android',
+		// Notes render as HTML in the WebView. Only packaged scripts may run with the bridge.
+		transformIndexHtml: () => [{
+			tag: 'meta',
+			attrs: {
+				'http-equiv': 'Content-Security-Policy',
+				content: "script-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+			},
+		}],
+	}],
 	build: {
-		// iOS 15 must be supported; safari14 keeps the syntax safe for it
-		target: 'safari14',
+		// Each client must be able to parse the bundle before it opens the editor.
+		target: mode === 'android' ? 'chrome83' : 'safari14',
 		modulePreload: { polyfill: false },
 	},
 	server: {
@@ -33,4 +45,4 @@ export default defineConfig({
 			include: ['src/**'],
 		},
 	},
-});
+}));

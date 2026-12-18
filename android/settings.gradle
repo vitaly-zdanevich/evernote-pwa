@@ -1,0 +1,3 @@
+rootProject.name = 'Evernote PWA'
+include ':app'
+apply from: 'capacitor.settings.gradle'

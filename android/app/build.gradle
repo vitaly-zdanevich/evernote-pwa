@@ -1,0 +1,28 @@
+apply plugin: 'com.android.application'
+
+// The APK and the PWA share the version in package.json.
+def appVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
+def (major, minor, patch) = appVersion.tokenize('.').collect { it.toInteger() }
+
+android {
+	namespace = 'io.github.vitaly_zdanevich.evernotepwa'
+	compileSdk = rootProject.ext.compileSdkVersion
+
+	// The PWA's Apple launch images are only used by Safari.
+	androidResources.ignoreAssetsPatterns.add('splash-*')
+
+	defaultConfig {
+		applicationId = 'io.github.vitaly_zdanevich.evernotepwa'
+		minSdk = rootProject.ext.minSdkVersion
+		targetSdk = rootProject.ext.targetSdkVersion
+		versionName = appVersion
+		versionCode = major * 1000000 + minor * 1000 + patch
+	}
+}
+
+dependencies {
+	implementation project(':capacitor-android')
+	implementation "androidx.appcompat:appcompat:${rootProject.ext.androidxAppCompatVersion}"
+}
+
+apply from: 'capacitor.build.gradle'

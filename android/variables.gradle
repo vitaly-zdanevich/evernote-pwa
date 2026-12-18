@@ -1,0 +1,7 @@
+// Share SDK versions with Capacitor and its plugins.
+ext {
+	minSdkVersion = 26
+	compileSdkVersion = 37
+	targetSdkVersion = 37
+	androidxAppCompatVersion = '1.8.0'
+}

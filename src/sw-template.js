@@ -1,6 +1,7 @@
 // Generated at build time by scripts/postbuild.mjs (placeholders injected).
 const CACHE = 'enpwa-__VERSION__';
 const ASSETS = __PRECACHE__;
+const SHELL_URLS = new Set(ASSETS.map((path) => new URL(path, self.registration.scope).href));
 
 self.addEventListener('install', (e) => {
 	e.waitUntil(
@@ -30,7 +31,9 @@ self.addEventListener('fetch', (e) => {
 		return;
 	}
 	e.respondWith(
-		caches.match(req).then(
+		// Module and stylesheet requests can carry Origin even though the precache
+		// request did not. These bundled files are identical for all origins.
+		caches.match(req, { ignoreVary: SHELL_URLS.has(url.href) }).then(
 			(hit) =>
 				hit ||
 				fetch(req).then((res) => {

@@ -3,6 +3,7 @@
 // the app comes back online or into view. Last write wins (proof of concept).
 
 import * as api from './evernote';
+import { evernoteHttpsUrl, isAndroidBuild } from './transport';
 import {
 	MAX_NOTES,
 	applyCreatedGuid,
@@ -73,7 +74,7 @@ async function session(): Promise<{ url: string; token: string }> {
 	const { token, apiBase } = getSettings();
 	if (!token) throw new api.EvernoteError('Add your Evernote token in Settings');
 	let url = getNoteStoreUrl();
-	if (!url) {
+	if (!url || (isAndroidBuild && !evernoteHttpsUrl(url))) {
 		url = await api.fetchNoteStoreUrl(apiBase, token);
 		setNoteStoreUrl(url);
 	}

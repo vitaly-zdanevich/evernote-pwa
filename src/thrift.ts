@@ -16,7 +16,7 @@ export const T = {
 	LIST: 15,
 } as const;
 
-const VERSION_1 = 0x80010000;
+const VERSION_1 = 0x8001;
 export const MSG_CALL = 1;
 export const MSG_REPLY = 2;
 export const MSG_EXCEPTION = 3;
@@ -88,8 +88,9 @@ export class ThriftWriter {
 		return this.byte(T.STOP);
 	}
 
+	/** Write the strict binary header as a version, reserved byte and message type. */
 	messageBegin(name: string, seqid: number): this {
-		return this.i32(VERSION_1 | MSG_CALL).string(name).i32(seqid);
+		return this.i16(VERSION_1).byte(0).byte(MSG_CALL).string(name).i32(seqid);
 	}
 
 	bytes(): Uint8Array<ArrayBuffer> {
@@ -145,12 +146,13 @@ export class ThriftReader {
 		return v;
 	}
 
+	/** Read the unsigned version and type directly from their positions on the wire. */
 	messageBegin(): { name: string; type: number; seqid: number } {
-		const head = this.i32();
-		if ((head & 0xffff0000) >>> 0 !== (VERSION_1 >>> 0)) {
-			throw new Error('Bad Thrift response header');
-		}
-		return { type: head & 0xff, name: this.string(), seqid: this.i32() };
+		const version = this.dv.getUint16(this.pos);
+		const type = this.dv.getUint8(this.pos + 3);
+		this.pos += 4;
+		if (version !== VERSION_1) throw new Error('Bad Thrift response header');
+		return { type, name: this.string(), seqid: this.i32() };
 	}
 
 	/** Reads any value of the given type into plain JS data. */
