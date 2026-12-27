@@ -30,7 +30,7 @@ View and edit your latest Evernote notes in the browser PWA or the Android app. 
 
 ## Android
 
-Open [Releases](https://github.com/vitaly-zdanevich/evernote-pwa/releases), expand **Assets**, and download `evernote-pwa-<commit>.apk`. Install it on Android 8.0 or later with Android System WebView 83 or newer. The app opens offline and connects directly to Evernote for notes, edits and attachments. Each client keeps its own token, cached notes and pending edits.
+Open [Releases](https://github.com/vitaly-zdanevich/evernote-pwa/releases), expand **Assets**, and download the APK. Install it on Android 8.0 or later with Android System WebView 83 or newer. The app opens offline and connects directly to Evernote for notes, edits and attachments. Each client keeps its own token, cached notes and pending edits.
 
 For a local build, use Node.js 24 or later, JDK 21 and Android SDK Platform 37 with Build Tools 36.0.0. Set `ANDROID_HOME` to your SDK directory.
 
@@ -40,7 +40,7 @@ npm run android:apk
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Local builds reuse your Android debug signing key. For in-place updates from CI on the default branch, set the repository secret `ANDROID_DEBUG_KEYSTORE_BASE64` to the base64 contents of your standard Android debug keystore (`~/.android/debug.keystore`). Without that secret, each fresh runner generates its own debug key. Android requires matching keys to update an installed app and retain its data. [Android app signing](https://developer.android.com/studio/publish/app-signing) · [Capacitor Android](https://capacitorjs.com/docs/android) · [Native HTTP](https://capacitorjs.com/docs/apis/http)
+Android requires matching signing keys to update an installed app and retain its data. Local builds reuse your Android debug key. To sign the default branch head and `v*` tags with the same key, set the repository secret `ANDROID_DEBUG_KEYSTORE_BASE64` to the base64 contents of your standard Android debug keystore (`~/.android/debug.keystore`). These builds stop before upload if the key is missing or invalid. Other builds use the runner's temporary debug key. [Android app signing](https://developer.android.com/studio/publish/app-signing) · [Capacitor Android](https://capacitorjs.com/docs/android) · [Native HTTP](https://capacitorjs.com/docs/apis/http)
 
 ## CORS proxy
 
@@ -103,7 +103,7 @@ npm run icons      # regenerate PNG icons/splashes from public/icons/icon.svg
 
 ## Deploy
 
-The [Android workflow](https://github.com/vitaly-zdanevich/evernote-pwa/actions/workflows/android.yml) keeps each signed APK under **Artifacts**. A branch push also publishes a prerelease with one APK for each commit that built successfully. A pushed release tag publishes its APK under that tag on [Releases](https://github.com/vitaly-zdanevich/evernote-pwa/releases). Pull request APKs are available under **Artifacts**.
+The [Android workflow](https://github.com/vitaly-zdanevich/evernote-pwa/actions/workflows/android.yml) keeps each successful commit build under **Artifacts**. Each [release](https://github.com/vitaly-zdanevich/evernote-pwa/releases) has one APK. Branch prereleases use the pushed head and version releases use the tagged commit. If that build fails, publication stops. Pull request APKs are available under **Artifacts** only.
 
 Web CI runs lint, typecheck, unit tests, Playwright and the PWA build on pushes to `main` and on pull requests. A push to `main` that changes `"version"` in `package.json` is deployed to GitHub Pages.
 
