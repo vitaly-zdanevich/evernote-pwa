@@ -105,6 +105,33 @@ test('saves a token and opens a note from the direct Android shard', async ({ pa
 	await expect(page.locator('.body')).toHaveText('From the shard');
 });
 
+test('Android shows the ENML sent to Evernote and Back returns to the same editor', async ({ page }) => {
+	const writes: TStruct[] = [];
+	await installBridge(page, (note) => {
+		writes.push(note);
+		return 200;
+	});
+	await page.addInitScript((token) => localStorage.setItem('en_settings', JSON.stringify({ token })), token);
+	await page.goto('/');
+	await page.getByText('Android note').click();
+	const button = page.getByRole('button', { name: 'ENML' });
+	const source = page.getByRole('dialog', { name: 'Raw ENML' }).locator('pre');
+	await button.click();
+	await expect(source).toHaveText('<en-note>From the shard</en-note>');
+	await page.goBack();
+	await expect(button).toBeVisible();
+	expect(writes).toHaveLength(0);
+	const body = page.locator('.body[contenteditable]');
+	await body.fill('New & edited');
+	await button.click();
+	await expect(source).toContainText('New &amp; edited');
+	await expect.poll(() => writes.length).toBe(1);
+	expect(await source.textContent()).toBe(writes[0].get(3));
+	await page.goBack();
+	await expect(body).toHaveText('New & edited');
+	await expect(page.locator('.dot.global.synced')).toBeVisible();
+});
+
 test('the Android search field sends a tag filter and clears back to the recent list', async ({ page }) => {
 	await installBridge(page);
 	await page.addInitScript((token) => localStorage.setItem('en_settings', JSON.stringify({ token })), token);

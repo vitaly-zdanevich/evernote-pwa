@@ -8,6 +8,7 @@ View and edit your latest Evernote notes in the browser PWA or the Android app. 
 - **Search** by title or content across your Evernote account. Like [evertui](https://github.com/vitaly-zdanevich/evertui), `n mynote` limits results to a notebook and `t mytag` requires that exact tag. `invoice n mynote` and `n mynote invoice` are equivalent. Combine filters with text, as in `invoice n "Work Projects" t paid`. Offline searches use cached notes, including pending edits.
 - **Create notes** with the **+** button — works offline too; a new note reaches the server on its first edit, and untouched empty notes are quietly discarded.
 - Simple editor: note title plus **bold**/*italic* buttons that appear when text is selected.
+- Tap **ENML** beside the camera to read the note's raw XML, including attachment and checklist tags. The viewer shows the original source or your latest locally saved edit, even offline. Return to the editor with **Close**, Back or Escape.
 - **Images** in notes are fetched lazily and cached in IndexedDB for offline reopening; other attachment types show a placeholder and survive edits untouched.
 - **Tables** render with a visible cell grid (even old unstyled ones) and scroll horizontally when they are wider than the screen; they round-trip untouched on save, styles, colspans, colgroups and all.
 - **Code blocks** (Evernote's `-en-codeblock`, plus clipped `pre`/`code`) render dark-gray in monospace; the proprietary style marker round-trips byte-for-byte.

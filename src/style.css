@@ -383,6 +383,43 @@ en-media.played {
 	color: var(--accent);
 }
 
+.enml-button,
+.enml-view button {
+	padding: 10px 5px;
+	border: 0;
+	background: none;
+	color: var(--accent);
+	font: inherit;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+/* Keep Close reachable while long XML lines wrap and scroll inside the viewer. */
+.enml-view {
+	position: fixed;
+	top: 0;
+	right: env(safe-area-inset-right);
+	bottom: env(safe-area-inset-bottom);
+	left: env(safe-area-inset-left);
+	display: flex;
+	flex-direction: column;
+}
+
+.enml-view header span {
+	color: var(--muted);
+	font-size: 13px;
+}
+
+.enml-view pre {
+	flex: 1;
+	overflow: auto;
+	margin: 0;
+	padding: 12px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font: 14px/1.5 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
 .settings {
 	padding: 0 12px;
 }

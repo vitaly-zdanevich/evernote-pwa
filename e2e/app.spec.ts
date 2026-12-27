@@ -246,6 +246,10 @@ test('searches beyond the PWA cache and opens a result without losing recent not
 	expect(loaded).toEqual([]);
 	await page.getByText('December').click();
 	await expect(page.locator('.body')).toHaveText('Invoice from December');
+	await page.getByRole('button', { name: 'ENML' }).click();
+	await expect(page.getByRole('dialog').locator('pre')).toHaveText('<en-note>Invoice from December</en-note>');
+	await page.getByRole('button', { name: 'Close' }).click();
+	await expect(page.locator('.body')).toHaveText('Invoice from December');
 	expect(loaded).toEqual(['older']);
 	await page.getByRole('link', { name: 'Back' }).click();
 	await expect(input).toHaveValue('invoice n mynote');
@@ -266,6 +270,66 @@ test('searches beyond the PWA cache and opens a result without losing recent not
 	await expect.poll(async () => (await readNotes(page)).find((n) => n.guid === 'old'))
 		.toMatchObject({ dirty: true, enml: expect.stringContaining('Invoice with an offline edit') });
 	expect(searches[2]).toEqual(searches[0]);
+});
+
+test('raw ENML preserves the original XML, wraps long lines and leaves the offline editor unchanged', async ({ page }) => {
+	await page.setViewportSize({ width: 320, height: 520 });
+	await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { value: false }));
+	const enml = PROLOG + '\n<en-note lang="fr"><div>Thé &amp; café &#9733;</div>\n' +
+		'<en-todo checked="true"/><en-media type="application/pdf" hash="1234"/>' +
+		'<div>' + 'a'.repeat(4000) + '</div></en-note>';
+	await seed(page, { notes: [note('g1', 'Original XML', '', { enml })] });
+	await page.getByText('Original XML').click();
+	const button = page.getByRole('button', { name: 'ENML' });
+	await button.click();
+	const panel = page.getByRole('dialog', { name: 'Raw ENML' });
+	const source = panel.locator('pre');
+	await expect(source).toBeVisible();
+	expect(await source.textContent()).toBe(enml);
+	await expect(source.locator('*')).toHaveCount(0);
+	await expect(panel).toContainText(Buffer.byteLength(enml) + ' bytes');
+	expect(await source.evaluate((node) => node.scrollWidth <= node.clientWidth && node.scrollHeight > node.clientHeight)).toBe(true);
+	await page.keyboard.press('Escape');
+	await expect(button).toBeFocused();
+	await expect(page.getByRole('checkbox')).toBeChecked();
+	await page.goForward();
+	await expect(source).toBeVisible();
+	await page.getByRole('button', { name: 'Close' }).click();
+	await page.getByRole('link', { name: 'Back' }).click();
+	await expect(page.getByText('Original XML')).toBeVisible();
+	expect(await readNotes(page)).toMatchObject([{ enml, dirty: false }]);
+});
+
+test('a new note can finish syncing while its ENML is open', async ({ page }) => {
+	const url = 'https://mock.test/shard/s1/notestore';
+	await page.route(url, async (route) => {
+		const r = new ThriftReader(new Uint8Array(route.request().postDataBuffer()!));
+		const { name } = r.messageBegin();
+		if (name === 'createNote') await page.getByRole('dialog').waitFor();
+		const body = thriftReply(name, (w) => {
+			w.field(T.STRUCT, 0);
+			if (name === 'getSyncState') w.field(T.I32, 3).i32(42);
+			else if (name === 'createNote') w.field(T.STRING, 1).string('created');
+			else throw new Error('Unexpected Evernote call: ' + name);
+			w.stop().stop();
+		});
+		await route.fulfill({ contentType: 'application/x-thrift', body });
+	});
+	await seed(page, {
+		notes: [note('recent', 'Latest', 'Hello')],
+		extraLocalStorage: { en_notestore_url: url, en_update_count: '42' },
+	});
+	await expect(page.getByText('Latest')).toBeVisible();
+	await page.getByRole('button', { name: 'New note' }).click();
+	await page.locator('.body').fill('Draft content');
+	await page.getByRole('button', { name: 'ENML' }).click();
+	await expect(page).toHaveURL(/#n\/created$/);
+	await expect(page.getByRole('dialog')).toContainText('Draft content');
+	await page.goBack();
+	await expect(page.locator('.body')).toBeVisible();
+	await expect(page).toHaveURL(/#n\/created$/);
+	await page.goForward();
+	await expect(page.getByRole('dialog')).toContainText('Draft content');
 });
 
 test('top bar scrolls away with long notes', async ({ page }) => {

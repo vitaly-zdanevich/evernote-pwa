@@ -28,6 +28,7 @@ let pendingEdit = false;
 export function initUi(): void {
 	root = document.getElementById('app') as HTMLElement;
 	addEventListener('hashchange', render);
+	addEventListener('popstate', updateEnmlView);
 	addEventListener('online', () => refreshSearch(updateList));
 	document.addEventListener('selectionchange', updateToolbar);
 	document.addEventListener('visibilitychange', () => {
@@ -39,7 +40,7 @@ export function initUi(): void {
 		// the note being edited just got its server guid
 		if (editorGuid === from) {
 			editorGuid = to;
-			history.replaceState(null, '', '#n/' + encodeURIComponent(to));
+			history.replaceState(history.state, '', '#n/' + encodeURIComponent(to));
 		}
 	});
 	render();
@@ -60,8 +61,10 @@ function render(): void {
 	const r = route();
 	if (r.view === 'list') store.dropUntouchedLocalNotes();
 	clear(root);
-	if (r.view === 'editor') root.append(editorView(r.guid));
-	else if (r.view === 'settings') root.append(settingsView());
+	if (r.view === 'editor') {
+		root.append(editorView(r.guid));
+		updateEnmlView();
+	} else if (r.view === 'settings') root.append(settingsView());
 	else root.append(listView());
 }
 
@@ -368,6 +371,41 @@ function loadResult(meta: NoteMeta): HTMLElement {
 	return section;
 }
 
+/** Keep the editor mounted so Back restores the same note, including uncached search results. */
+function updateEnmlView(): void {
+	const editor = editorBody?.closest<HTMLElement>('.editor');
+	if (!editor) return;
+	const viewer = root.querySelector<HTMLElement>(':scope > .enml-view');
+	if (!history.state?.enml) {
+		if (!viewer) return;
+		viewer.remove();
+		editor.hidden = false;
+		// A new note may have received its server GUID while the viewer was open.
+		if (viewer.dataset.guid === route().guid && viewer.dataset.guid !== editorGuid) {
+			history.replaceState(null, '', '#n/' + encodeURIComponent(editorGuid));
+		}
+		editor.querySelector<HTMLButtonElement>('.enml-button')?.focus();
+		return;
+	}
+	if (viewer) return;
+	// Only serialize pending edits. Opening an untouched note must preserve its exact XML.
+	flushEditor();
+	const note = store.getNote(editorGuid);
+	if (note?.enml == null) return;
+	const source = el('pre', { tabindex: 0 }, note.enml);
+	const close = el('button', { type: 'button', onclick: () => history.back() }, 'Close');
+	const panel = el('section', { class: 'enml-view', 'data-guid': editorGuid, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Raw ENML' },
+		el('header', {}, el('h1', {}, 'Raw ENML'), el('span', {}, new Blob([note.enml]).size + ' bytes'), close),
+		source,
+	);
+	panel.addEventListener('keydown', (event) => {
+		if (event.key === 'Escape') history.back();
+	});
+	editor.hidden = true;
+	root.append(panel);
+	source.focus();
+}
+
 function editorView(guid: string, loaded?: store.NoteRecord): HTMLElement {
 	const rec = loaded ?? store.getNote(guid);
 	const hit = searchResult(guid);
@@ -401,6 +439,16 @@ function editorView(guid: string, loaded?: store.NoteRecord): HTMLElement {
 		{ class: 'iconbtn', type: 'button', 'aria-label': 'Add photo', onclick: () => fileInput.click() },
 		'📷',
 	);
+	const enmlBtn = rec.enml === null ? null : el('button', {
+		class: 'enml-button',
+		type: 'button',
+		'aria-haspopup': 'dialog',
+		onclick: () => {
+			// Android's system Back button and browser Back both dismiss the viewer.
+			history.pushState({ enml: true }, '');
+			updateEnmlView();
+		},
+	}, 'ENML');
 	let contextLine: HTMLElement;
 	let body: HTMLElement;
 	if (rec.enml === null) {
@@ -465,7 +513,7 @@ function editorView(guid: string, loaded?: store.NoteRecord): HTMLElement {
 	return el(
 		'section',
 		{ class: 'editor' },
-		header('', true, toolbar, photoBtn, fileInput),
+		header('', true, toolbar, enmlBtn, photoBtn, fileInput),
 		editorTitle,
 		contextLine,
 		body,
