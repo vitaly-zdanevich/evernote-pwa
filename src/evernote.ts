@@ -106,19 +106,44 @@ export async function fetchNoteStoreUrl(apiBase: string, token: string): Promise
 
 const SORT_BY_UPDATED = 2;
 
-/** NoteStore.findNotesMetadata: the latest edited notes, newest first. */
+/** Optional NoteFilter fields shared by the browser proxy and native Android client. */
+export interface NoteFilter {
+	words?: string;
+	notebookGuid?: string;
+}
+
+/** One page of results, newest first, without downloading note bodies. */
+export interface NotePage {
+	notes: NoteMeta[];
+	total: number;
+}
+
+/** Fetch the latest notes for the offline cache. */
 export async function listNotes(
 	noteStoreUrl: string,
 	token: string,
 	max: number,
 ): Promise<NoteMeta[]> {
+	return (await findNotes(noteStoreUrl, token, {}, 0, max)).notes;
+}
+
+/** NoteStore.findNotesMetadata applies the filter before pagination. */
+export async function findNotes(
+	noteStoreUrl: string,
+	token: string,
+	filter: NoteFilter,
+	offset: number,
+	max: number,
+): Promise<NotePage> {
 	const reply = await call(noteStoreUrl, 'findNotesMetadata', (w) => {
 		w.field(T.STRING, 1).string(token);
 		w.field(T.STRUCT, 2); // NoteFilter
 		w.field(T.I32, 1).i32(SORT_BY_UPDATED);
 		w.field(T.BOOL, 2).bool(false); // descending
+		if (filter.words) w.field(T.STRING, 3).string(filter.words);
+		if (filter.notebookGuid) w.field(T.STRING, 4).string(filter.notebookGuid);
 		w.stop();
-		w.field(T.I32, 3).i32(0); // offset
+		w.field(T.I32, 3).i32(offset);
 		w.field(T.I32, 4).i32(max);
 		w.field(T.STRUCT, 5); // NotesMetadataResultSpec
 		w.field(T.BOOL, 2).bool(true); // includeTitle
@@ -127,9 +152,10 @@ export async function listNotes(
 		w.field(T.BOOL, 12).bool(true); // includeTagGuids
 		w.stop();
 	});
-	const notes = structField(reply.get(0), 3);
-	if (!Array.isArray(notes)) return [];
-	return notes
+	const result = reply.get(0);
+	const rows = structField(result, 3);
+	if (!Array.isArray(rows)) return { notes: [], total: 0 };
+	const notes = rows
 		.map((n) => {
 			const tags = structField(n, 12);
 			return {
@@ -141,6 +167,7 @@ export async function listNotes(
 			};
 		})
 		.filter((n) => n.guid);
+	return { notes, total: num(structField(result, 2)) ?? offset + notes.length };
 }
 
 async function listNamed(noteStoreUrl: string, token: string, method: string): Promise<NamedEntity[]> {

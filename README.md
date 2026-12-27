@@ -5,6 +5,7 @@ View and edit your latest Evernote notes in the browser PWA or the Android app. 
 **Live:** https://vitaly-zdanevich.github.io/evernote-pwa/
 
 - Loads the **20 latest edited** notes.
+- **Search** by title or content across your Evernote account. Like [evertui](https://github.com/vitaly-zdanevich/evertui), `n mynote` limits results to a notebook and `t mytag` requires that exact tag. `invoice n mynote` and `n mynote invoice` are equivalent. Combine filters with text, as in `invoice n "Work Projects" t paid`. Offline searches use cached notes, including pending edits.
 - **Create notes** with the **+** button — works offline too; a new note reaches the server on its first edit, and untouched empty notes are quietly discarded.
 - Simple editor: note title plus **bold**/*italic* buttons that appear when text is selected.
 - **Images** in notes are fetched lazily and cached in IndexedDB for offline reopening; other attachment types show a placeholder and survive edits untouched.

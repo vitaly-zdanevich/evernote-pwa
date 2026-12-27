@@ -1,10 +1,12 @@
 import { enmlToHtml, htmlToEnml } from '../enml';
 import type { XmlNode } from '../enml';
+import type { NoteMeta } from '../evernote';
 import { md5Hex } from '../md5';
 import { isAndroidBuild } from '../transport';
 import * as store from '../store';
 import * as sync from '../sync';
 import { clear, el } from './dom';
+import { clearSearch, displayTags, refreshSearch, searchForm, searchResult, searchStatus, visibleNotes } from './search';
 
 const SAVE_DEBOUNCE_MS = 1000;
 
@@ -26,6 +28,7 @@ let pendingEdit = false;
 export function initUi(): void {
 	root = document.getElementById('app') as HTMLElement;
 	addEventListener('hashchange', render);
+	addEventListener('online', () => refreshSearch(updateList));
 	document.addEventListener('selectionchange', updateToolbar);
 	document.addEventListener('visibilitychange', () => {
 		if (document.hidden) flushEditor(); // persist before iOS suspends us
@@ -50,6 +53,7 @@ function route(): { view: 'list' | 'editor' | 'settings'; guid: string } {
 
 function render(): void {
 	flushEditor();
+	store.setOpenNote(undefined);
 	editorGuid = '';
 	editorBody = editorTitle = toolbar = null;
 	editorLoading = false;
@@ -64,7 +68,8 @@ function render(): void {
 function onSyncChange(): void {
 	const r = route();
 	if (r.view === 'list') {
-		clear(root).append(listView());
+		updateDots();
+		updateList();
 		return;
 	}
 	if (r.view === 'editor' && editorLoading && store.getNote(r.guid)?.enml != null) {
@@ -96,21 +101,17 @@ function updateDots(): void {
 	}
 }
 
-function header(title: string, back: boolean, ...actions: (Node | null)[]): HTMLElement {
+function header(title: string | HTMLElement, back: boolean, ...actions: (Node | null)[]): HTMLElement {
 	const d = dot();
 	d.classList.add('global');
 	return el(
 		'header',
 		{},
 		back ? el('a', { class: 'back', href: '#', 'aria-label': 'Back' }, '‹') : null,
-		el('h1', {}, title),
+		typeof title === 'string' ? el('h1', {}, title) : title,
 		d,
 		...actions,
 	);
-}
-
-function displayTags(n: store.NoteRecord): string[] {
-	return n.tagNames ?? store.tagNames(n.tagGuids);
 }
 
 /** "Notebook · tag1, tag2" — whatever parts the note has. */
@@ -135,6 +136,12 @@ function fmtDate(ms: number): string {
 function newNote(): void {
 	const rec = store.createLocalNote();
 	location.hash = '#n/' + encodeURIComponent(rec.guid);
+}
+
+/** The same gesture refreshes the regular list and any active search. */
+async function refreshList(): Promise<void> {
+	await sync.refresh();
+	refreshSearch(updateList);
 }
 
 /** iOS standalone has no reload button; overscrolling the list re-syncs. */
@@ -169,7 +176,7 @@ function attachPullToRefresh(section: HTMLElement): void {
 	section.addEventListener(
 		'touchend',
 		() => {
-			if (armed) void sync.refresh();
+			if (armed) void refreshList();
 			tracking = false;
 			armed = false;
 			bar.classList.remove('show', 'armed');
@@ -179,19 +186,35 @@ function attachPullToRefresh(section: HTMLElement): void {
 }
 
 function listView(): HTMLElement {
-	const notes = [...store.getNotes()].sort((a, b) => b.updated - a.updated);
-	const err = sync.lastRefreshError();
-	const hasToken = Boolean(store.getSettings().token);
 	const section = el(
 		'section',
 		{},
 		header(
-			'',
+			searchForm(updateList),
 			false,
 			el('button', { class: 'iconbtn', type: 'button', 'aria-label': 'New note', onclick: newNote }, '+'),
-			el('button', { class: 'iconbtn', type: 'button', 'aria-label': 'Refresh', onclick: () => void sync.refresh() }, '↻'),
+			el('button', { class: 'iconbtn', type: 'button', 'aria-label': 'Refresh', onclick: () => void refreshList() }, '↻'),
 			el('a', { class: 'iconbtn', href: '#settings', 'aria-label': 'Settings' }, '⚙'),
 		),
+		listContent(),
+	);
+	attachPullToRefresh(section);
+	return section;
+}
+
+/** Update the rows independently so a background sync cannot interrupt typing. */
+function updateList(): void {
+	root.querySelector('.list-content')?.replaceWith(listContent());
+}
+
+function listContent(): HTMLElement {
+	const notes = visibleNotes();
+	const status = searchStatus(notes.length, updateList);
+	const err = sync.lastRefreshError();
+	const hasToken = Boolean(store.getSettings().token);
+	return el(
+		'div',
+		{ class: 'list-content' },
 		err ? el('p', { class: 'error' }, err) : null,
 		!hasToken
 			? el('p', { class: 'hint' }, 'Add your Evernote token in ', el('a', { href: '#settings' }, 'Settings'), ' to load notes.')
@@ -220,12 +243,11 @@ function listView(): HTMLElement {
 				);
 			}),
 		),
-		hasToken && !notes.length && !err
+		status,
+		!status && hasToken && !notes.length && !err
 			? el('p', { class: 'hint' }, `Loading your ${store.MAX_NOTES} latest notes…`)
 			: null,
 	);
-	attachPullToRefresh(section);
-	return section;
 }
 
 function fmtButton(label: string, cmd: string): HTMLElement {
@@ -325,11 +347,35 @@ function notebookPicker(rec: store.NoteRecord): HTMLElement | null {
 	return select;
 }
 
-function editorView(guid: string): HTMLElement {
-	const rec = store.getNote(guid);
+/** A delayed response must never take the user back to a result they left. */
+function loadResult(meta: NoteMeta): HTMLElement {
+	const section = el('section', {}, header('Note', true), el('p', { class: 'hint' }, 'Loading…'));
+	void sync.loadSearchNote(meta).then((note) => {
+		if (!section.isConnected) return;
+		const cached = store.getNote(meta.guid);
+		if (cached?.dirty || (cached?.enml != null && cached.updated >= note.updated)) {
+			section.replaceWith(editorView(meta.guid, cached));
+			return;
+		}
+		if (cached) store.patchNote(meta.guid, note);
+		section.replaceWith(editorView(meta.guid, note));
+	}).catch((error) => {
+		if (!section.isConnected) return;
+		clear(section).append(header('Note', true),
+			el('p', { class: 'error' }, error instanceof Error ? error.message : String(error)),
+			el('button', { class: 'editor-retry', type: 'button', onclick: render }, 'Retry'));
+	});
+	return section;
+}
+
+function editorView(guid: string, loaded?: store.NoteRecord): HTMLElement {
+	const rec = loaded ?? store.getNote(guid);
+	const hit = searchResult(guid);
+	if (!loaded && hit && !rec?.dirty && (rec?.enml == null || hit.updated > rec.updated)) return loadResult(hit);
 	if (!rec) {
 		return el('section', {}, header('Note', true), el('p', { class: 'hint' }, 'Note not found.'));
 	}
+	store.setOpenNote(rec);
 	editorGuid = guid;
 	editorTitle = el('input', {
 		class: 'title',
@@ -623,6 +669,7 @@ function settingsView(): HTMLElement {
 						apiBase: apiBase?.value.trim().replace(/\/+$/, '') ?? '',
 					});
 					store.setNoteStoreUrl('');
+					clearSearch();
 					location.hash = '';
 					void sync.refresh();
 				},

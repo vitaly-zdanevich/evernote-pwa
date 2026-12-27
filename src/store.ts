@@ -42,6 +42,7 @@ export interface NoteRecord {
 
 let db: IDBDatabase | null = null;
 let notes: NoteRecord[] = [];
+let openNote: NoteRecord | undefined;
 
 function readJson<T>(key: string, fallback: T): T {
 	try {
@@ -90,6 +91,7 @@ function readAllNotes(d: IDBDatabase): Promise<NoteRecord[]> {
  * when IndexedDB is unavailable.
  */
 export async function initStore(): Promise<void> {
+	openNote = undefined;
 	try {
 		if (typeof indexedDB !== 'undefined') db = await openDb();
 	} catch {
@@ -213,11 +215,19 @@ export function saveNotes(list: NoteRecord[]): void {
 }
 
 export function getNote(guid: string): NoteRecord | undefined {
-	return notes.find((n) => n.guid === guid);
+	return notes.find((n) => n.guid === guid) ?? (openNote?.guid === guid ? openNote : undefined);
+}
+
+/** Keep an open search result available even when it falls outside the recent list. */
+export function setOpenNote(note: NoteRecord | undefined): void {
+	openNote = note;
 }
 
 export function patchNote(guid: string, patch: Partial<NoteRecord>): void {
+	// An older search result joins the persisted upload queue on its first edit.
+	if (openNote?.guid === guid && !notes.some((n) => n.guid === guid)) notes.push(openNote);
 	notes = notes.map((n) => (n.guid === guid ? { ...n, ...patch } : n));
+	if (openNote?.guid === guid) openNote = getNote(guid);
 	persistOne(guid);
 }
 

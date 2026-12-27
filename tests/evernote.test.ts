@@ -4,6 +4,7 @@ import {
 	createNote,
 	fetchNoteStoreUrl,
 	fetchResourceBlob,
+	findNotes,
 	getResourceMeta,
 	getUpdateCount,
 	listNotebooks,
@@ -62,6 +63,8 @@ describe('evernote api', () => {
 		const filter = args.get(2) as Map<number, unknown>;
 		expect(filter.get(1)).toBe(2); // order: UPDATED
 		expect(filter.get(2)).toBe(false); // descending
+		expect(filter.has(3)).toBe(false);
+		expect(filter.has(4)).toBe(false);
 		expect(args.get(3)).toBe(0);
 		expect(args.get(4)).toBe(10);
 		const spec = args.get(5) as Map<number, unknown>;
@@ -69,6 +72,26 @@ describe('evernote api', () => {
 		expect(spec.get(7)).toBe(true); // includeUpdated
 		expect(spec.get(11)).toBe(true); // includeNotebookGuid
 		expect(spec.get(12)).toBe(true); // includeTagGuids
+	});
+
+	it('restricts the search on the server before paging through matching notes', async () => {
+		serve('findNotesMetadata', MSG_REPLY, (w) => {
+			w.field(T.STRUCT, 0).field(T.I32, 2).i32(21);
+			w.field(T.LIST, 3).byte(T.STRUCT).i32(1);
+			w.field(T.STRING, 1).string('older-note').field(T.STRING, 2).string('Receipt').stop().stop().stop();
+		});
+		const page = await findNotes('https://mock.test/ns', 'tok', {
+			words: 'tag:"tax records" receipt',
+			notebookGuid: 'nb-1',
+		}, 20, 20);
+		expect(page).toMatchObject({ total: 21, notes: [{ guid: 'older-note', title: 'Receipt' }] });
+		const { name, args } = sentArgs();
+		expect(name).toBe('findNotesMetadata');
+		const filter = args.get(2) as Map<number, unknown>;
+		expect(filter.get(3)).toBe('tag:"tax records" receipt');
+		expect(filter.get(4)).toBe('nb-1');
+		expect(args.get(3)).toBe(20);
+		expect(args.get(4)).toBe(20);
 	});
 
 	it('parses notebook and tag guids from the metadata', async () => {

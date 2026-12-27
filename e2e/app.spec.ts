@@ -20,6 +20,7 @@ interface SeedNote {
 	error?: string;
 	notebookGuid?: string;
 	tagGuids?: string[];
+	tagNames?: string[];
 }
 
 function note(guid: string, title: string, body: string, extra: Partial<SeedNote> = {}): SeedNote {
@@ -160,6 +161,111 @@ test('list shows notes with notebook and tags', async ({ page }) => {
 	await expect(rows.nth(0)).toContainText('Trip plan');
 	await expect(rows.nth(0)).toContainText('Travel · summer, family');
 	await expect(rows.nth(1)).toContainText('Kitchen');
+});
+
+test('searches cached text in either order and requires exact tags while offline', async ({ page }) => {
+	await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { value: false }));
+	await seed(page, {
+		notes: [
+			note('g1', 'Receipt', '<div>New <b>invoice</b></div>', { notebookGuid: 'work', tagGuids: ['paid'] }),
+			note('g2', 'Invoice from home', 'mytag', { notebookGuid: 'home', tagGuids: ['longer'] }),
+			note('g3', 'Draft', '<div title="invoice">mytag</div>', {
+				notebookGuid: 'work', tagGuids: ['paid'], tagNames: ['draft'], dirty: true,
+			}),
+		],
+		names: { notebooks: { work: 'MyNote', home: 'Home' }, tags: { paid: 'MyTag', longer: 'mytagged' } },
+	});
+	const input = page.getByRole('searchbox', { name: 'Search notes' });
+	const titles = page.locator('.notes .t');
+	await expect(titles).toHaveCount(3);
+	await input.fill('n mynote');
+	await expect(titles).toHaveCount(2);
+	for (const text of ['invoice n mynote', 'n mynote invoice', 't mytag', 'invoice t mytag n mynote']) {
+		await input.fill(text);
+		await expect(titles).toHaveText(['Receipt']);
+		await expect(input).toBeFocused();
+	}
+	await input.fill('t draft');
+	await expect(titles).toHaveText(['Draft']);
+	await input.fill('t missing');
+	await expect(page.getByText('No cached notes match.')).toBeVisible();
+	await input.clear();
+	await expect(titles).toHaveCount(3);
+});
+
+test('searches beyond the PWA cache and opens a result without losing recent notes', async ({ page }) => {
+	const url = 'https://mock.test/shard/s1/notestore';
+	const searches: unknown[][] = [];
+	const loaded: unknown[] = [];
+	await page.route(url, async (route) => {
+		const r = new ThriftReader(new Uint8Array(route.request().postDataBuffer()!));
+		const { name } = r.messageBegin();
+		const args = r.struct();
+		const body = thriftReply(name, (w) => {
+			switch (name) {
+				case 'getSyncState':
+					w.field(T.STRUCT, 0).field(T.I32, 3).i32(42).stop();
+					break;
+				case 'findNotesMetadata': {
+					const filter = args.get(2) as Map<number, unknown>;
+					searches.push([filter.get(3), filter.get(4), args.get(3)]);
+					const first = args.get(3) === 0;
+					w.field(T.STRUCT, 0).field(T.I32, 2).i32(2);
+					w.field(T.LIST, 3).byte(T.STRUCT).i32(1);
+					w.field(T.STRING, 1).string(first ? 'old' : 'older');
+					w.field(T.STRING, 2).string(first ? 'January' : 'December').field(T.STRING, 11).string('nb').stop().stop();
+					break;
+				}
+				case 'getNote': {
+					const guid = String(args.get(2));
+					const month = guid === 'old' ? 'January' : 'December';
+					loaded.push(guid);
+					w.field(T.STRUCT, 0).field(T.STRING, 1).string(guid).field(T.STRING, 2).string(month);
+					w.field(T.STRING, 3).string(`<en-note>Invoice from ${month}</en-note>`).stop();
+					break;
+				}
+				default:
+					throw new Error('Unexpected Evernote call: ' + name);
+			}
+			w.stop();
+		});
+		await route.fulfill({ contentType: 'application/x-thrift', body });
+	});
+	await seed(page, {
+		notes: [note('recent', 'Latest', 'Hello')],
+		names: { notebooks: { nb: 'MyNote' }, tags: {} },
+		extraLocalStorage: { en_notestore_url: url, en_update_count: '42' },
+	});
+	await expect(page.getByText('Latest')).toBeVisible();
+	const input = page.getByRole('searchbox');
+	await input.fill('invoice n mynote');
+	await input.press('Enter');
+	await page.getByRole('button', { name: 'Load more' }).click();
+	await expect(page.locator('.notes .t')).toHaveText(['January', 'December']);
+	expect(searches).toEqual([['invoice', 'nb', 0], ['invoice', 'nb', 1]]);
+	expect(loaded).toEqual([]);
+	await page.getByText('December').click();
+	await expect(page.locator('.body')).toHaveText('Invoice from December');
+	expect(loaded).toEqual(['older']);
+	await page.getByRole('link', { name: 'Back' }).click();
+	await expect(input).toHaveValue('invoice n mynote');
+	expect((await readNotes(page)).map((n) => n.guid)).toEqual(['recent']);
+	await input.clear();
+	await expect(page.locator('.notes .t')).toHaveText(['Latest']);
+
+	// Editing an older result must persist it in the same offline upload queue.
+	await input.fill('n mynote invoice');
+	await input.press('Enter');
+	await page.getByText('January').click();
+	await expect(page.locator('.body[contenteditable]')).toBeVisible();
+	await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { value: false }));
+	await page.locator('.body').fill('Invoice with an offline edit');
+	await page.getByRole('link', { name: 'Back' }).click();
+	await input.clear();
+	await expect(page.locator('.notes .dot.syncing')).toHaveCount(1);
+	await expect.poll(async () => (await readNotes(page)).find((n) => n.guid === 'old'))
+		.toMatchObject({ dirty: true, enml: expect.stringContaining('Invoice with an offline edit') });
+	expect(searches[2]).toEqual(searches[0]);
 });
 
 test('top bar scrolls away with long notes', async ({ page }) => {

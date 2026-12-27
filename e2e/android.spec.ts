@@ -28,10 +28,19 @@ function nativePost(plugin: string, method: string, options: HttpOptions, update
 		case 'getSyncState':
 			reply.field(T.STRUCT, 0).field(T.I32, 3).i32(1).stop();
 			break;
-		case 'findNotesMetadata':
+		case 'findNotesMetadata': {
+			const filter = args.get(2) as TStruct;
+			if (filter.has(3)) {
+				expect(filter.get(3)).toBe('tag:mytag');
+				reply.field(T.STRUCT, 0).field(T.LIST, 3).byte(T.STRUCT).i32(1);
+				reply.field(T.STRING, 1).string('tagged').field(T.STRING, 2).string('Tagged result');
+				reply.field(T.LIST, 12).byte(T.STRING).i32(1).string('tag1').stop().stop();
+				break;
+			}
 			reply.field(T.STRUCT, 0).field(T.LIST, 3).byte(T.STRUCT).i32(1);
 			reply.field(T.STRING, 1).string('n1').field(T.STRING, 2).string('Android note').stop().stop();
 			break;
+		}
 		case 'getNote':
 			reply.field(T.STRUCT, 0).field(T.STRING, 1).string('n1');
 			reply.field(T.STRING, 2).string('Android note').field(T.STRING, 3).string('<en-note>From the shard</en-note>').stop();
@@ -43,8 +52,11 @@ function nativePost(plugin: string, method: string, options: HttpOptions, update
 			break;
 		}
 		case 'listNotebooks':
-		case 'listTags':
 			reply.field(T.LIST, 0).byte(T.STRUCT).i32(0);
+			break;
+		case 'listTags':
+			reply.field(T.LIST, 0).byte(T.STRUCT).i32(1);
+			reply.field(T.STRING, 1).string('tag1').field(T.STRING, 2).string('MyTag').stop();
 			break;
 		default:
 			throw new Error('Unexpected Evernote call: ' + name);
@@ -91,6 +103,21 @@ test('saves a token and opens a note from the direct Android shard', async ({ pa
 	await page.getByRole('button', { name: 'Save' }).click();
 	await page.getByText('Android note').click();
 	await expect(page.locator('.body')).toHaveText('From the shard');
+});
+
+test('the Android search field sends a tag filter and clears back to the recent list', async ({ page }) => {
+	await installBridge(page);
+	await page.addInitScript((token) => localStorage.setItem('en_settings', JSON.stringify({ token })), token);
+	await page.goto('/');
+	const titles = page.locator('.notes .t');
+	await expect(titles).toHaveText(['Android note']);
+	const input = page.getByRole('searchbox');
+	await input.fill('t mytag');
+	await expect(titles).toHaveText(['Tagged result']);
+	await expect(page.locator('.notes .sub')).toHaveText(['MyTag']);
+	await expect(input).toBeFocused();
+	await input.clear();
+	await expect(titles).toHaveText(['Android note']);
 });
 
 for (const action of ['pull to refresh', 'relaunch'] as const) {

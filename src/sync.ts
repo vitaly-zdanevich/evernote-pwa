@@ -282,6 +282,19 @@ export async function refresh(): Promise<void> {
 	}
 }
 
+/** Search across the account without replacing recent notes or advancing sync state. */
+export async function searchNotes(filter: api.NoteFilter, offset: number): Promise<api.NotePage> {
+	const { url, token } = await session();
+	return api.findNotes(url, token, filter, offset, MAX_NOTES);
+}
+
+/** Fetch the body of a selected search result without changing the recent list. */
+export async function loadSearchNote(meta: api.NoteMeta): Promise<NoteRecord> {
+	const { url, token } = await session();
+	const remote = await api.getNote(url, token, meta.guid);
+	return { ...meta, title: remote.title, updated: remote.updated, enml: remote.content, dirty: false };
+}
+
 /** Resolves an en-media image to its bytes; used lazily by the editor. */
 export async function fetchImage(noteGuid: string, hashHex: string): Promise<Blob> {
 	const { url, token } = await session();

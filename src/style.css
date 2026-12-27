@@ -51,6 +51,39 @@ header h1 {
 	font-size: 20px;
 }
 
+.search {
+	flex: 1;
+	min-width: 0;
+}
+
+.search input {
+	box-sizing: border-box;
+	width: 100%;
+	min-width: 0;
+	padding: 7px 10px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--bg);
+	color: var(--fg);
+	font: inherit;
+	outline-color: var(--accent);
+}
+
+.list-content button,
+.editor-retry {
+	padding: 10px 12px;
+	border: 0;
+	background: none;
+	color: var(--accent);
+	font: inherit;
+	cursor: pointer;
+}
+
+.more {
+	display: block;
+	margin: 0 auto;
+}
+
 a {
 	color: var(--accent);
 	text-decoration: none;

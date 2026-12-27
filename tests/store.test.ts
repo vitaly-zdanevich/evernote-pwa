@@ -3,6 +3,7 @@ import {
 	applyCreatedGuid,
 	createLocalNote,
 	dropUntouchedLocalNotes,
+	getNote,
 	getNotes,
 	initStore,
 	isLocalGuid,
@@ -10,6 +11,7 @@ import {
 	parseTags,
 	patchNote,
 	saveNotes,
+	setOpenNote,
 } from '../src/store';
 import type { NoteRecord } from '../src/store';
 
@@ -29,6 +31,18 @@ describe('initStore', () => {
 });
 
 describe('mergeNotes', () => {
+	it('keeps an older result out of recent notes until edited, including across refreshes', () => {
+		saveNotes([rec('recent')]);
+		setOpenNote(rec('older'));
+		saveNotes(mergeNotes(getNotes(), [rec('recent')]));
+		expect(getNotes().map((n) => n.guid)).toEqual(['recent']);
+		expect(getNote('older')?.enml).toBe('<en-note/>');
+		patchNote('older', { dirty: true, title: 'New title' });
+		setOpenNote(undefined);
+		expect(getNotes()).toHaveLength(2);
+		expect(getNote('older')).toMatchObject({ dirty: true, title: 'New title', enml: '<en-note/>' });
+	});
+
 	it('adds unknown server notes with content pending', () => {
 		const out = mergeNotes([], [{ guid: 'a', title: 'A', updated: 5 }]);
 		expect(out).toEqual([{ guid: 'a', title: 'A', updated: 5, enml: null, dirty: false }]);
