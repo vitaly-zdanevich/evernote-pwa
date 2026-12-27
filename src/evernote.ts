@@ -80,7 +80,8 @@ async function call(
 		const app = r.struct();
 		throw new EvernoteError(str(app.get(1)) ?? `Evernote rejected ${method}`);
 	}
-	const reply = r.struct();
+	// getResourceData returns raw bytes in its success field (0).
+	const reply = r.struct(method === 'getResourceData' ? 0 : undefined);
 	for (const [id, value] of reply) if (id !== 0) throw edamError(value);
 	return reply;
 }
@@ -302,9 +303,9 @@ export async function getResourceMeta(
 }
 
 /**
- * Downloads resource bytes over the shard web API — the documented way to
- * read resource contents outside Thrift: POST auth=<token> to .../res/<guid>.
- * The resource request uses the same shard and transport as its note.
+ * The web download endpoint can redirect to another host. Android disables
+ * redirects on authenticated requests, so ask NoteStore for the bytes directly.
+ * The browser's existing proxy handles the web download.
  */
 export async function fetchResourceBlob(
 	noteStoreUrl: string,
@@ -312,6 +313,16 @@ export async function fetchResourceBlob(
 	resourceGuid: string,
 	mime: string,
 ): Promise<Blob> {
+	if (isAndroidBuild) {
+		const reply = await call(noteStoreUrl, 'getResourceData', (w) => {
+			w.field(T.STRING, 1).string(token);
+			w.field(T.STRING, 2).string(resourceGuid);
+		});
+		const bytes = reply.get(0);
+		if (!(bytes instanceof Uint8Array) || !bytes.length) throw new EvernoteError('Missing attachment data');
+		// The reader's view is backed by the response ArrayBuffer, including for large audio files.
+		return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mime });
+	}
 	const url = noteStoreUrl.replace(/\/notestore$/, '/res/') + resourceGuid;
 	const res = await postEvernote(url, 'auth=' + encodeURIComponent(token));
 	if (!res.ok) throw new EvernoteError(`Resource HTTP ${res.status}`);

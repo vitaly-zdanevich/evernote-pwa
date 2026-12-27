@@ -482,7 +482,7 @@ function editorView(guid: string, loaded?: store.NoteRecord): HTMLElement {
 		});
 		editorBody = body;
 		hydrateTodos(body);
-		void hydrateMedia(body, guid);
+		void hydrateMedia(body.querySelectorAll('en-media'), guid);
 		// checkbox toggles: mirror the property to the attribute the
 		// serializer reads, then save like any other edit
 		body.addEventListener('change', (ev) => {
@@ -549,8 +549,9 @@ function hydrateTodos(body: HTMLElement): void {
 	}
 }
 
-async function hydrateMedia(body: HTMLElement, noteGuid: string): Promise<void> {
-	for (const media of Array.from(body.querySelectorAll('en-media'))) {
+/** Resolve attachments in order. A retry only requests the failed attachment. */
+async function hydrateMedia(elements: Iterable<Element>, noteGuid: string): Promise<void> {
+	for (const media of elements) {
 		const type = media.getAttribute('type') ?? '';
 		const hash = media.getAttribute('hash') ?? '';
 		if (!hash || !/^(image|audio)\//.test(type)) continue; // others stay placeholders
@@ -576,7 +577,18 @@ async function hydrateMedia(body: HTMLElement, noteGuid: string): Promise<void> 
 				media.replaceWith(img, ...swallowed);
 			}
 		} catch {
-			// leave the dashed en-media placeholder; a reopen retries
+			if (!media.isConnected) continue;
+			// Keep the original en-media and caption. The ENML serializer omits buttons and classes.
+			const retry = el('button', {
+				class: 'editor-retry', type: 'button', contenteditable: 'false',
+				onclick: () => {
+					retry.remove();
+					media.classList.remove('failed');
+					void hydrateMedia([media], noteGuid);
+				},
+			}, type.startsWith('image/') ? 'Image unavailable. Retry' : 'Audio unavailable. Retry');
+			media.classList.add('failed');
+			media.prepend(retry);
 		}
 	}
 }

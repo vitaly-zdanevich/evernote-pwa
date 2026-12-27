@@ -8,9 +8,11 @@ import type { TStruct } from '../src/thrift';
 
 const token = 'mock-android-token';
 const shard = 'https://shard.evernote.com/shard/s12/notestore';
+const photo = '<en-media type="image/png" hash="0123456789abcdef0123456789abcdef"/>';
+type Download = () => Uint8Array | null;
 
 /** Mock the native bridge at its wire boundary. The packaged UI still builds and reads real Thrift. */
-function nativePost(plugin: string, method: string, options: HttpOptions, update?: (note: TStruct) => number) {
+function nativePost(plugin: string, method: string, options: HttpOptions, update?: (note: TStruct) => number, download?: Download) {
 	expect([plugin, method]).toEqual(['CapacitorHttp', 'post']);
 	expect(options.dataType).toBe('file');
 	const message = new ThriftReader(Buffer.from(options.data, 'base64'));
@@ -43,8 +45,21 @@ function nativePost(plugin: string, method: string, options: HttpOptions, update
 		}
 		case 'getNote':
 			reply.field(T.STRUCT, 0).field(T.STRING, 1).string('n1');
-			reply.field(T.STRING, 2).string('Android note').field(T.STRING, 3).string('<en-note>From the shard</en-note>').stop();
+			reply.field(T.STRING, 2).string('Android note').field(T.STRING, 3)
+				.string(download ? `<en-note><div>${photo}Caption</div></en-note>` : '<en-note>From the shard</en-note>').stop();
 			break;
+		case 'getResourceByHash':
+			expect(args.get(2)).toBe('n1');
+			reply.field(T.STRUCT, 0).field(T.STRING, 1).string('resource').field(T.STRING, 4).string('image/png').stop();
+			break;
+		case 'getResourceData': {
+			expect(args.get(2)).toBe('resource');
+			expect(options.disableRedirects).toBe(true);
+			const bytes = download!();
+			if (!bytes) return { status: 503, data: '' };
+			reply.field(T.STRING, 0).binary(bytes);
+			break;
+		}
 		case 'updateNote': {
 			const status = update!(args.get(2) as TStruct);
 			if (status !== 200) return { status, data: '' };
@@ -65,9 +80,9 @@ function nativePost(plugin: string, method: string, options: HttpOptions, update
 }
 
 /** Install the native HTTP mock on each WebView launch, leaving the note cache intact. */
-async function installBridge(page: Page, update?: (note: TStruct) => number): Promise<void> {
+async function installBridge(page: Page, update?: (note: TStruct) => number, download?: Download): Promise<void> {
 	await page.exposeFunction('mockNativePost', (plugin: string, method: string, options: HttpOptions) =>
-		nativePost(plugin, method, options, update));
+		nativePost(plugin, method, options, update, download));
 	await page.addInitScript(() => {
 		Object.assign(window, {
 			androidBridge: {},
@@ -103,6 +118,35 @@ test('saves a token and opens a note from the direct Android shard', async ({ pa
 	await page.getByRole('button', { name: 'Save' }).click();
 	await page.getByText('Android note').click();
 	await expect(page.locator('.body')).toHaveText('From the shard');
+});
+
+test('Android retries a failed image, preserves its ENML and reopens it from the cache', async ({ page }) => {
+	const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64');
+	let attempts = 0;
+	const uploads: unknown[] = [];
+	await installBridge(page, (note) => {
+		uploads.push(note.get(3));
+		return 200;
+	}, () => ++attempts === 1 ? null : png);
+	await page.addInitScript((token) => localStorage.setItem('en_settings', JSON.stringify({ token })), token);
+	await page.goto('/');
+	await page.getByText('Android note').click();
+	const retry = page.getByRole('button', { name: 'Image unavailable. Retry' });
+	await expect(retry).toBeVisible();
+	expect(uploads).toHaveLength(0);
+	await page.getByLabel('Note title').fill('Renamed');
+	await expect.poll(() => uploads.length).toBe(1);
+	expect(uploads[0]).toContain(photo + 'Caption');
+	expect(uploads[0]).not.toContain('Retry');
+	await retry.click();
+	const image = page.locator('.body img');
+	await expect(image).toHaveJSProperty('naturalWidth', 1);
+	await expect(page.locator('.body')).toHaveText('Caption');
+	await expect(retry).toHaveCount(0);
+	await page.reload();
+	await expect(image).toHaveJSProperty('naturalWidth', 1);
+	expect(attempts).toBe(2);
+	expect(uploads).toHaveLength(1);
 });
 
 test('Android shows the ENML sent to Evernote and Back returns to the same editor', async ({ page }) => {

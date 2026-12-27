@@ -330,6 +330,11 @@ en-media[type^='audio/']::before {
 	content: 'loading audio…';
 }
 
+/* The retry button replaces the loading message after a failed download. */
+en-media.failed::before {
+	display: none;
+}
+
 /* the audio player inserted after it takes over */
 en-media.played {
 	display: none;

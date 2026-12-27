@@ -137,13 +137,16 @@ export class ThriftReader {
 		return v;
 	}
 
-	string(): string {
+	/** Thrift uses the same length-prefixed representation for text and opaque bytes. */
+	binary(): Uint8Array {
 		const len = this.i32();
-		const v = new TextDecoder().decode(
-			new Uint8Array(this.dv.buffer, this.dv.byteOffset + this.pos, len),
-		);
+		const bytes = new Uint8Array(this.dv.buffer, this.dv.byteOffset + this.pos, len);
 		this.pos += len;
-		return v;
+		return bytes;
+	}
+
+	string(): string {
+		return new TextDecoder().decode(this.binary());
 	}
 
 	/** Read the unsigned version and type directly from their positions on the wire. */
@@ -195,13 +198,14 @@ export class ThriftReader {
 		}
 	}
 
-	struct(): TStruct {
+	/** Decode the specified binary field only at this level. Nested exceptions still contain text. */
+	struct(binaryField?: number): TStruct {
 		const out: TStruct = new Map();
 		for (;;) {
 			const type = this.byte();
 			if (type === T.STOP) return out;
 			const id = this.i16();
-			out.set(id, this.value(type));
+			out.set(id, type === T.STRING && id === binaryField ? this.binary() : this.value(type));
 		}
 	}
 }
