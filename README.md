@@ -15,8 +15,8 @@ View and edit your latest Evernote notes in the browser PWA or the Android app. 
 - **Checklists work**: `en-todo` renders as a real checkbox, toggling syncs like any edit; bullet and numbered lists render with compact indents and full nesting.
 - **Add photos** with 📷 or by pasting: downscaled on-device to a ≤2048 px JPEG (which also keeps uploads under the Lambda 6 MB payload cap) and attached to the note as a resource.
 - Each note shows its **notebook and tags** in the list and the editor; **tags are editable** in the editor (comma-separated — missing tags are created by the server automatically, an empty field removes all tags), and the **notebook is a native picker** over the cached notebook list — picking one moves the note on the next sync; new notes can be created straight into a chosen notebook.
-- **Pull to refresh** on the list; refreshes are cheap anyway — one `getSyncState` call skips the whole pull when nothing changed server-side.
-- **Syncs after every edit** (1 s debounce). Indicator dot: 🟠 orange = syncing, 🟢 green = synced, 🔴 red = failed (auto-retries).
+- **Pull to refresh** or tap **↻** to upload pending edits and check for changes from Evernote. Opening the app also resumes uploads. One `getSyncState` call skips the download when the server has no changes.
+- **Syncs after every edit** (1 s debounce). An orange dot beside a note means this device has an edit waiting for Evernote. The dot disappears when Evernote accepts it. A failed upload shows a red dot and the error beside the note, and retries automatically. The header dot turns green when sync finishes.
 - **Offline**: the PWA caches its shell with a service worker. Android bundles the shell in the APK. Both cache notes locally and upload offline edits when the connection returns.
 - Dark theme follows `prefers-color-scheme`, with a pure `#000` background (OLED-friendly).
 - The browser build targets iOS 15 Safari and uses a small Thrift client with no runtime dependencies. Android sends the same Thrift messages using Capacitor's native HTTP client.

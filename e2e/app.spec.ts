@@ -17,6 +17,7 @@ interface SeedNote {
 	updated: number;
 	enml: string | null;
 	dirty: boolean;
+	error?: string;
 	notebookGuid?: string;
 	tagGuids?: string[];
 }
@@ -340,4 +341,61 @@ test('toggling a checkbox syncs valid ENML and the dot goes green', async ({ pag
 	expect(updates[0]).toContain('<en-todo checked="true"/>buy milk');
 	expect(updates[0]).not.toContain('<input');
 	await expect(page.locator('.dot.global.synced')).toBeVisible({ timeout: 8000 });
+});
+
+test('reopens a pending title edit through the browser proxy and pulls other changes', async ({ page }) => {
+	const url = 'https://mock.test/shard/s1/notestore';
+	const original = '<en-note>Original body</en-note>';
+	const writes: unknown[][] = [];
+	await page.route(url, async (route) => {
+		const r = new ThriftReader(new Uint8Array(route.request().postDataBuffer()!));
+		const { name } = r.messageBegin();
+		const args = r.struct();
+		expect(args.get(1)).toBe('tok');
+		const body = thriftReply(name, (w) => {
+			switch (name) {
+				case 'getNote': {
+					const guid = String(args.get(2));
+					w.field(T.STRUCT, 0).field(T.STRING, 1).string(guid);
+					w.field(T.STRING, 2).string(guid === 'g1' ? 'Old title' : 'From desktop');
+					w.field(T.STRING, 3).string(guid === 'g1' ? original : '<en-note>Desktop edit</en-note>').stop();
+					break;
+				}
+				case 'updateNote': {
+					const sent = args.get(2) as Map<number, unknown>;
+					writes.push([sent.get(1), sent.get(2), sent.get(3)]);
+					w.field(T.STRUCT, 0).field(T.I64, 7).i64(500).field(T.I32, 10).i32(42).stop();
+					break;
+				}
+				case 'getSyncState':
+					w.field(T.STRUCT, 0).field(T.I32, 3).i32(42).stop();
+					break;
+				case 'findNotesMetadata':
+					w.field(T.STRUCT, 0).field(T.LIST, 3).byte(T.STRUCT).i32(2);
+					w.field(T.STRING, 1).string('g1').field(T.STRING, 2).string('Edited title').field(T.I64, 7).i64(500).stop();
+					w.field(T.STRING, 1).string('g2').field(T.STRING, 2).string('From desktop').stop().stop();
+					break;
+				case 'listNotebooks':
+				case 'listTags':
+					w.field(T.LIST, 0).byte(T.STRUCT).i32(0);
+					break;
+				default:
+					throw new Error('Unexpected Evernote call: ' + name);
+			}
+			w.stop();
+		});
+		await route.fulfill({ contentType: 'application/x-thrift', body });
+	});
+	await seed(page, {
+		notes: [note('g1', 'Edited title', '', { dirty: true, error: 'Previous upload failed', enml: null })],
+		// Change 41 happened on another client before this device's upload received 42.
+		extraLocalStorage: { en_notestore_url: url, en_update_count: '40' },
+	});
+	await expect(page.getByText('From desktop')).toBeVisible();
+	await expect(page.locator('.dot.global.synced')).toBeVisible();
+	expect(writes).toEqual([['g1', 'Edited title', original]]);
+	expect(await readNotes(page)).toMatchObject([
+		{ guid: 'g1', title: 'Edited title', enml: original, dirty: false },
+		{ guid: 'g2', enml: '<en-note>Desktop edit</en-note>', dirty: false },
+	]);
 });

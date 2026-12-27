@@ -150,6 +150,11 @@ a {
 	color: var(--error);
 }
 
+.notes .error {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
 .title {
 	width: 100%;
 	border: 0;

@@ -30,10 +30,11 @@ const RETRY_SECONDS = 30;
 
 const listeners = new Set<() => void>();
 const revs = new Map<string, number>();
-let uploading = false;
+let uploading: Promise<void> | undefined;
 let refreshing = false;
 let refreshError = '';
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let rateLimitedUntil = 0;
 
 const guidListeners = new Set<(from: string, to: string) => void>();
 
@@ -67,7 +68,7 @@ export function lastRefreshError(): string {
 
 /** True while anything is unsaved or in flight; blocks SW-update reloads. */
 export function busy(): boolean {
-	return uploading || getNotes().some((n) => n.dirty);
+	return Boolean(uploading) || getNotes().some((n) => n.dirty);
 }
 
 async function session(): Promise<{ url: string; token: string }> {
@@ -103,8 +104,8 @@ function clearUploaded(guid: string, sent: api.NewResource[], sentNotebook?: str
 	});
 }
 
-/** Called by the editor after each (debounced) edit. */
-export function noteEdited(guid: string, title: string, enml: string): void {
+/** Queue an editor change. A title edited while loading still needs the original ENML. */
+export function noteEdited(guid: string, title: string, enml: string | null): void {
 	revs.set(guid, (revs.get(guid) ?? 0) + 1);
 	// `updated` is bumped optimistically; the server value replaces it on sync
 	patchNote(guid, { title, enml, dirty: true, error: undefined, updated: Date.now() });
@@ -135,18 +136,35 @@ export function notebookEdited(guid: string, notebookGuid: string): void {
 	void upload();
 }
 
-async function upload(): Promise<void> {
-	if (uploading) return;
-	uploading = true;
-	emit();
-	let retryDelay = RETRY_SECONDS;
+/** Join the active upload so overlapping edits and refreshes share one writer. */
+function upload(retryFailed = false): Promise<void> {
+	if (retryFailed && navigator.onLine && Date.now() >= rateLimitedUntil) {
+		for (const n of getNotes()) if (n.dirty && n.error) patchNote(n.guid, { error: undefined });
+	}
+	if (!uploading && getNotes().some((n) => n.dirty)) {
+		uploading = Promise.resolve().then(drainUploads);
+		emit();
+	}
+	return uploading ?? Promise.resolve();
+}
+
+/** Send pending notes one at a time, preserving edits made during a request. */
+async function drainUploads(): Promise<void> {
 	try {
-		while (navigator.onLine) {
-			const note = getNotes().find((n) => n.dirty && !n.error && n.enml !== null);
+		while (navigator.onLine && Date.now() >= rateLimitedUntil) {
+			const note = getNotes().find((n) => n.dirty && !n.error);
 			if (!note) break;
 			const sent = revs.get(note.guid) ?? 0;
 			try {
 				const { url, token } = await session();
+				if (note.enml === null) {
+					// A cached metadata edit can still be waiting for the original body.
+					if (isLocalGuid(note.guid)) throw new Error('The local note has no saved content to upload');
+					const remote = await api.getNote(url, token, note.guid);
+					if (getNote(note.guid)?.enml === null) patchNote(note.guid, { enml: remote.content });
+					emit();
+					continue;
+				}
 				const added = await pendingResources(note);
 				const sentNotebook = note.pendingNotebook;
 				if (isLocalGuid(note.guid)) {
@@ -155,7 +173,7 @@ async function upload(): Promise<void> {
 						token,
 						{
 							title: note.title,
-							content: note.enml as string,
+							content: note.enml,
 							notebookGuid: sentNotebook,
 							tagNames: note.tagNames,
 						},
@@ -166,7 +184,6 @@ async function upload(): Promise<void> {
 					saveNotes(applyCreatedGuid(getNotes(), note.guid, created, clean));
 					revs.set(created.guid, revs.get(note.guid) ?? 0);
 					revs.delete(note.guid);
-					setLastUpdateCount(created.usn);
 					for (const cb of guidListeners) cb(note.guid, created.guid);
 					clearUploaded(created.guid, added, sentNotebook);
 				} else {
@@ -179,13 +196,12 @@ async function upload(): Promise<void> {
 						{
 							guid: note.guid,
 							title: note.title,
-							content: note.enml as string,
+							content: note.enml,
 							notebookGuid: sentNotebook,
 							tagNames: note.tagNames,
 						},
 						{ keepGuids, added },
 					);
-					setLastUpdateCount(result.usn);
 					clearUploaded(note.guid, added, sentNotebook);
 					if ((revs.get(note.guid) ?? 0) === sent) {
 						patchNote(note.guid, { dirty: false, updated: result.updated, error: undefined });
@@ -194,14 +210,19 @@ async function upload(): Promise<void> {
 			} catch (e) {
 				patchNote(note.guid, { error: message(e) });
 				if (e instanceof api.EvernoteError && e.rateLimitSeconds) {
-					retryDelay = Math.max(retryDelay, e.rateLimitSeconds);
+					rateLimitedUntil = Date.now() + e.rateLimitSeconds * 1000;
 				}
 			}
 			emit();
 		}
 	} finally {
-		uploading = false;
-		if (getNotes().some((n) => n.dirty)) armRetry(retryDelay);
+		uploading = undefined;
+		if (getNotes().some((n) => n.dirty)) {
+			armRetry(Math.max(RETRY_SECONDS, (rateLimitedUntil - Date.now()) / 1000));
+		} else {
+			clearTimeout(retryTimer);
+			retryTimer = undefined;
+		}
 		emit();
 	}
 }
@@ -209,14 +230,15 @@ async function upload(): Promise<void> {
 function armRetry(seconds: number): void {
 	retryTimer ??= setTimeout(() => {
 		retryTimer = undefined;
-		for (const n of getNotes()) if (n.error) patchNote(n.guid, { error: undefined });
-		void upload();
+		void upload(true);
 	}, seconds * 1000);
 }
 
-/** Pull the latest-edited notes and any missing/stale contents. */
+/** Resume queued uploads, then pull changes since the last completed download. */
 export async function refresh(): Promise<void> {
-	if (refreshing || !navigator.onLine || !getSettings().token) return;
+	if (!navigator.onLine || !getSettings().token) return;
+	await upload(true);
+	if (refreshing || !navigator.onLine || Date.now() < rateLimitedUntil) return;
 	refreshing = true;
 	refreshError = '';
 	emit();
@@ -242,12 +264,14 @@ export async function refresh(): Promise<void> {
 			if (meta.enml !== null) continue;
 			const note = await api.getNote(url, token, meta.guid);
 			// skip if the user started editing this note while it was loading
-			if (!getNotes().find((n) => n.guid === meta.guid)?.dirty) {
+			const current = getNote(meta.guid);
+			if (current?.enml === null && !current.dirty) {
 				patchNote(meta.guid, { enml: note.content, title: note.title, updated: note.updated });
 			}
 			emit();
 		}
 		pruneImages();
+		// An upload's sequence number can also cover changes from other clients.
 		setLastUpdateCount(count);
 	} catch (e) {
 		refreshError = message(e);
@@ -266,14 +290,8 @@ export async function fetchImage(noteGuid: string, hashHex: string): Promise<Blo
 }
 
 export function init(): void {
-	addEventListener('online', () => {
-		void upload();
-		void refresh();
-	});
+	addEventListener('online', () => void refresh());
 	document.addEventListener('visibilitychange', () => {
-		if (!document.hidden) {
-			void upload();
-			void refresh();
-		}
+		if (!document.hidden) void refresh();
 	});
 }

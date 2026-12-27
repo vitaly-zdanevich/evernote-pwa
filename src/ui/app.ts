@@ -213,6 +213,7 @@ function listView(): HTMLElement {
 							{ class: 'tw' },
 							el('div', { class: 't' }, n.title || 'Untitled'),
 							context ? el('div', { class: 'sub' }, context) : null,
+							n.error ? el('div', { class: 'error' }, n.error) : null,
 						),
 						el('span', { class: 'd' }, fmtDate(n.updated)),
 					),
@@ -501,7 +502,7 @@ function flushEditor(): void {
 	pendingEdit = false;
 	const enml = editorBody
 		? htmlToEnml(editorBody as unknown as XmlNode, editorAttrs)
-		: (store.getNote(editorGuid)?.enml ?? '');
+		: (store.getNote(editorGuid)?.enml ?? null);
 	sync.noteEdited(editorGuid, editorTitle.value.trim() || 'Untitled', enml);
 }
 
