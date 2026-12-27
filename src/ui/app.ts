@@ -6,6 +6,7 @@ import { isAndroidBuild } from '../transport';
 import * as store from '../store';
 import * as sync from '../sync';
 import { clear, el } from './dom';
+import { immersiveModeSetting, restoreImmersiveMode } from './immersive';
 import { clearSearch, displayTags, refreshSearch, searchForm, searchResult, searchStatus, visibleNotes } from './search';
 
 const SAVE_DEBOUNCE_MS = 1000;
@@ -27,12 +28,14 @@ let pendingEdit = false;
 
 export function initUi(): void {
 	root = document.getElementById('app') as HTMLElement;
+	if (isAndroidBuild) restoreImmersiveMode();
 	addEventListener('hashchange', render);
 	addEventListener('popstate', updateEnmlView);
 	addEventListener('online', () => refreshSearch(updateList));
 	document.addEventListener('selectionchange', updateToolbar);
 	document.addEventListener('visibilitychange', () => {
 		if (document.hidden) flushEditor(); // persist before iOS suspends us
+		else if (isAndroidBuild) restoreImmersiveMode();
 	});
 	sync.onChange(onSyncChange);
 	rerender = render;
@@ -736,6 +739,7 @@ function settingsView(): HTMLElement {
 			},
 			'Save',
 		),
+		isAndroidBuild ? immersiveModeSetting() : null,
 		el('label', {}, 'Last 10 commits'),
 		commitList,
 		el(

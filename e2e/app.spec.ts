@@ -142,6 +142,7 @@ test.describe('offline browser PWA', () => {
 		await page.reload();
 		await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
 		await expect(page.getByLabel('API base URL')).toHaveValue('https://mock-proxy.test');
+		await expect(page.getByRole('checkbox', { name: /Immersive mode/ })).toHaveCount(0);
 	});
 });
 

@@ -105,6 +105,63 @@ test('the packaged scripts use syntax supported by WebView 83', () => {
 	}
 });
 
+test('immersive mode hides only the status bar by default and remembers the Android setting', async ({ page }) => {
+	const calls: unknown[] = [];
+	await page.exposeFunction('systemBarCall', (plugin: string, method: string, options: unknown) => {
+		calls.push([plugin, method, options]);
+	});
+	await page.addInitScript(() => {
+		// Simulate upgrading an installation with settings saved before immersive mode existed.
+		if (!localStorage.getItem('en_settings')) {
+			localStorage.setItem('en_settings', JSON.stringify({ token: '', apiBase: 'https://old-proxy.invalid' }));
+		}
+		Object.assign(window, {
+			androidBridge: {},
+			Capacitor: {
+				PluginHeaders: [{ name: 'SystemBars', methods: ['hide', 'show'].map((name) => ({ name, rtype: 'promise' })) }],
+				nativePromise: (window as Window & { systemBarCall?: unknown }).systemBarCall,
+			},
+		});
+	});
+	await page.route('https://api.github.com/**', (route) => route.fulfill({ json: [] }));
+	await page.goto('/');
+	const hide = ['SystemBars', 'hide', { bar: 'StatusBar' }];
+	const show = ['SystemBars', 'show', { bar: 'StatusBar' }];
+	await expect.poll(() => calls).toEqual([hide]);
+	await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+	const immersive = page.getByRole('checkbox', { name: /Immersive mode/ });
+	await expect(immersive).toBeChecked();
+	await immersive.uncheck();
+	await expect.poll(() => calls).toEqual([hide, show]);
+	await page.reload();
+	await expect(immersive).not.toBeChecked();
+	await expect.poll(() => calls).toEqual([hide, show, show]);
+	await immersive.check();
+	await expect.poll(() => calls).toEqual([hide, show, show, hide]);
+	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	await expect.poll(() => calls).toEqual([hide, show, show, hide, hide]);
+	expect(await page.evaluate(() => JSON.parse(localStorage.getItem('en_settings')!))).toMatchObject({
+		token: '', apiBase: 'https://old-proxy.invalid', immersiveMode: true,
+	});
+});
+
+test('a missing SystemBars bridge leaves the Android editor usable and the preference unchanged', async ({ page }) => {
+	await installBridge(page);
+	await page.route('https://api.github.com/**', (route) => route.fulfill({ json: [] }));
+	await page.goto('/');
+	await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+	const immersive = page.getByRole('checkbox', { name: /Immersive mode/ });
+	await expect(immersive).toBeChecked();
+	await immersive.click();
+	await expect(page.getByText('Could not change immersive mode. Try again.')).toBeVisible();
+	await expect(immersive).toBeChecked();
+	await expect(immersive).toBeEnabled();
+	expect(await page.evaluate(() => localStorage.getItem('en_settings'))).toBeNull();
+	await page.getByRole('link', { name: 'Back' }).click();
+	await page.getByRole('button', { name: 'New note' }).click();
+	await expect(page.locator('.body')).toBeEditable();
+});
+
 test('saves a token and opens a note from the direct Android shard', async ({ page }) => {
 	await installBridge(page);
 	await page.addInitScript(() => {

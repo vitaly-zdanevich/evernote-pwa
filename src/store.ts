@@ -15,6 +15,8 @@ const DB_NAME = 'enpwa';
 export interface Settings {
 	token: string;
 	apiBase: string;
+	/** Android hides the status bar unless the user explicitly opts out. */
+	immersiveMode?: boolean;
 }
 
 export interface NoteRecord {
