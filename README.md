@@ -33,6 +33,8 @@ View and edit your latest Evernote notes in the browser PWA or the Android app. 
 
 Open [Releases](https://github.com/vitaly-zdanevich/evernote-pwa/releases), expand **Assets**, and download the APK. Install it on Android 8.0 or later with Android System WebView 83 or newer. The app opens offline and connects directly to Evernote for notes, edits and attachments. Each client keeps its own token, cached notes and pending edits.
 
+**Save or share an image** using the buttons below it. Tap 💾 to choose a file name and folder in the [Android file picker](https://developer.android.com/training/data-storage/shared/documents-files). Tap the green Share icon to send just the image to Telegram or another app through the [Android Sharesheet](https://developer.android.com/training/sharing/send). Both actions use the cached attachment and leave the note unchanged.
+
 **Immersive mode** hides the Android status bar by default and leaves the navigation bar available. Swipe down from the top to check the time or Wi-Fi signal briefly. To keep the status bar visible, turn off **Settings → Immersive mode**. The change takes effect immediately and stays on this device.
 
 For a local build, use Node.js 24 or later, JDK 21 and Android SDK Platform 37 with Build Tools 36.0.0. Set `ANDROID_HOME` to your SDK directory.
@@ -40,6 +42,7 @@ For a local build, use Node.js 24 or later, JDK 21 and Android SDK Platform 37 w
 ```sh
 npm ci
 npm run android:apk
+(cd android && ./gradlew :app:testDebugUnitTest)  # simulate Android 15 with Robolectric
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
 

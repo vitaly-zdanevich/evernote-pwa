@@ -257,6 +257,43 @@ a {
 	height: auto;
 }
 
+.body [data-en-image] {
+	display: inline-block;
+	max-width: 100%;
+	vertical-align: middle;
+}
+
+.body [data-en-image] img {
+	display: block;
+}
+
+.image-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0 8px;
+	font: 14px/1.4 system-ui, sans-serif;
+	color: var(--muted);
+	user-select: none;
+}
+
+.image-actions button {
+	display: grid;
+	place-items: center;
+	width: 48px;
+	height: 48px;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--accent);
+	font-size: 22px;
+	cursor: pointer;
+}
+
+.image-actions button:disabled {
+	opacity: 0.5;
+}
+
 /* tables: always show the grid; wide desktop tables scroll horizontally */
 .body table {
 	display: block;

@@ -115,6 +115,11 @@ function serializeNode(node: XmlNode): string {
 	if (node.nodeType === TEXT_NODE) return escText(node.data ?? '');
 	if (node.nodeType !== ELEMENT_NODE) return '';
 	const tag = node.nodeName.toLowerCase();
+	// Only the image in the Android wrapper belongs to the note. Skip its controls and status.
+	if (tag === 'span' && attr(node, 'data-en-image') !== undefined) {
+		const image = Array.from(node.childNodes).find((child) => child.nodeName.toLowerCase() === 'img');
+		return image ? serializeImg(image) : '';
+	}
 	if (tag === 'img') return serializeImg(node);
 	if (tag === 'input') return serializeCheckbox(node);
 	if (BANNED_ELEMENTS.has(tag) || !XML_NAME.test(tag)) return '';

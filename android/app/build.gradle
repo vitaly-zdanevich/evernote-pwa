@@ -18,11 +18,16 @@ android {
 		versionName = appVersion
 		versionCode = major * 1000000 + minor * 1000 + patch
 	}
+
+	// Exercise the APK's real FileProvider paths and plugin registration in local tests.
+	testOptions.unitTests.includeAndroidResources = true
 }
 
 dependencies {
 	implementation project(':capacitor-android')
 	implementation "androidx.appcompat:appcompat:${rootProject.ext.androidxAppCompatVersion}"
+	testImplementation 'junit:junit:4.13.2'
+	testImplementation 'org.robolectric:robolectric:4.18'
 }
 
 apply from: 'capacitor.build.gradle'

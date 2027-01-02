@@ -21,7 +21,7 @@
 			</intent-filter>
 		</activity>
 
-		<!-- Capacitor's image chooser can hand a private photo URI to a camera app. -->
+		<!-- Grant access to a single camera photo or shared note image. -->
 		<provider
 			android:name="androidx.core.content.FileProvider"
 			android:authorities="${applicationId}.fileprovider"

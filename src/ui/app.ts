@@ -6,6 +6,7 @@ import { isAndroidBuild } from '../transport';
 import * as store from '../store';
 import * as sync from '../sync';
 import { clear, el } from './dom';
+import { withImageActions } from './image-actions';
 import { immersiveModeSetting, restoreImmersiveMode } from './immersive';
 import { clearSearch, displayTags, refreshSearch, searchForm, searchResult, searchStatus, visibleNotes } from './search';
 
@@ -318,9 +319,8 @@ async function addPhoto(file: Blob): Promise<void> {
 	const hash = md5Hex(bytes);
 	const blob = new Blob([bytes], { type: mime });
 	store.cacheImage(hash, blob);
-	if (!imageUrls.has(hash)) imageUrls.set(hash, URL.createObjectURL(blob));
-	const img = el('img', { src: imageUrls.get(hash), 'data-en-hash': hash, 'data-en-type': mime });
-	editorBody.append(el('div', {}, img));
+	const image = imageElement(rememberResource(hash, blob), hash, mime);
+	editorBody.append(el('div', {}, image));
 	const rec = store.getNote(editorGuid);
 	const pending = rec?.pendingResources ?? [];
 	if (!pending.includes(hash)) {
@@ -523,21 +523,44 @@ function editorView(guid: string, loaded?: store.NoteRecord): HTMLElement {
 	);
 }
 
-// hash -> object URL, cached for the session so reopening a note is instant
-const imageUrls = new Map<string, string>();
+interface Resource {
+	url: string;
+	blob: Blob;
+}
 
-/** Resource bytes as an object URL: session cache, then IndexedDB, then network. */
-async function resourceObjectUrl(noteGuid: string, hash: string): Promise<string> {
-	let url = imageUrls.get(hash);
-	if (url) return url;
+const resources = new Map<string, Resource>();
+
+/** Keep the original bytes with the session URL for offline saves and shares. */
+function rememberResource(hash: string, blob: Blob): Resource {
+	const known = resources.get(hash);
+	if (known) return known;
+	const resource = { url: URL.createObjectURL(blob), blob };
+	resources.set(hash, resource);
+	return resource;
+}
+
+/** Resolve an attachment from the session cache, IndexedDB or Evernote. */
+async function loadResource(noteGuid: string, hash: string): Promise<Resource> {
+	const known = resources.get(hash);
+	if (known) return known;
 	let blob = await store.getCachedImage(hash);
 	if (!blob) {
 		blob = await sync.fetchImage(noteGuid, hash);
 		store.cacheImage(hash, blob);
 	}
-	url = URL.createObjectURL(blob);
-	imageUrls.set(hash, url);
-	return url;
+	return rememberResource(hash, blob);
+}
+
+/** Use the same controls for downloaded images and newly attached photos. */
+function imageElement(resource: Resource, hash: string, type: string, media?: Element): HTMLElement {
+	const img = el('img', {
+		src: resource.url,
+		'data-en-hash': hash,
+		'data-en-type': type,
+		width: media?.getAttribute('width'),
+		height: media?.getAttribute('height'),
+	});
+	return isAndroidBuild ? withImageActions(img, resource.blob) : img;
 }
 
 /** en-todo -> real checkbox; the change listener on the body syncs it back. */
@@ -559,7 +582,7 @@ async function hydrateMedia(elements: Iterable<Element>, noteGuid: string): Prom
 		const hash = media.getAttribute('hash') ?? '';
 		if (!hash || !/^(image|audio)\//.test(type)) continue; // others stay placeholders
 		try {
-			const url = await resourceObjectUrl(noteGuid, hash);
+			const resource = await loadResource(noteGuid, hash);
 			if (!media.isConnected) continue; // user navigated away or deleted it
 			// content the HTML parser nested inside the unknown element
 			// moves back out beside it
@@ -567,17 +590,10 @@ async function hydrateMedia(elements: Iterable<Element>, noteGuid: string): Prom
 			if (type.startsWith('audio/')) {
 				// display-only player next to the (hidden) en-media, which is
 				// what actually round-trips; the class is stripped on save
-				media.after(el('audio', { controls: true, src: url, contenteditable: 'false' }), ...swallowed);
+				media.after(el('audio', { controls: true, src: resource.url, contenteditable: 'false' }), ...swallowed);
 				media.setAttribute('class', 'played');
 			} else {
-				const img = el('img', {
-					src: url,
-					'data-en-hash': hash,
-					'data-en-type': type,
-					width: media.getAttribute('width'),
-					height: media.getAttribute('height'),
-				});
-				media.replaceWith(img, ...swallowed);
+				media.replaceWith(imageElement(resource, hash, type, media), ...swallowed);
 			}
 		} catch {
 			if (!media.isConnected) continue;

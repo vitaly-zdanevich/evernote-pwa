@@ -9,7 +9,10 @@ import type { TStruct } from '../src/thrift';
 const token = 'mock-android-token';
 const shard = 'https://shard.evernote.com/shard/s12/notestore';
 const photo = '<en-media type="image/png" hash="0123456789abcdef0123456789abcdef"/>';
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64');
 type Download = () => Uint8Array | null;
+type ImageChunk = { mime: string; offset: number; data: string };
+type ImageExport = (method: string, options: ImageChunk) => unknown;
 
 /** Mock the native bridge at its wire boundary. The packaged UI still builds and reads real Thrift. */
 function nativePost(plugin: string, method: string, options: HttpOptions, update?: (note: TStruct) => number, download?: Download) {
@@ -79,19 +82,22 @@ function nativePost(plugin: string, method: string, options: HttpOptions, update
 	return { status: 200, data: Buffer.from(reply.stop().bytes()).toString('base64') };
 }
 
-/** Install the native HTTP mock on each WebView launch, leaving the note cache intact. */
-async function installBridge(page: Page, update?: (note: TStruct) => number, download?: Download): Promise<void> {
-	await page.exposeFunction('mockNativePost', (plugin: string, method: string, options: HttpOptions) =>
-		nativePost(plugin, method, options, update, download));
-	await page.addInitScript(() => {
+/** Install native mocks on each WebView launch, leaving the note cache intact. */
+async function installBridge(page: Page, update?: (note: TStruct) => number, download?: Download, imageExport?: ImageExport): Promise<void> {
+	await page.exposeFunction('mockNativePost', (plugin: string, method: string, options: unknown) =>
+		plugin === 'ImageExport' ? imageExport!(method, options as ImageChunk) :
+			nativePost(plugin, method, options as HttpOptions, update, download));
+	await page.addInitScript((canExport) => {
+		const headers = [{ name: 'CapacitorHttp', methods: [{ name: 'post', rtype: 'promise' }] }];
+		if (canExport) headers.push({ name: 'ImageExport', methods: ['write', 'save', 'share'].map((name) => ({ name, rtype: 'promise' })) });
 		Object.assign(window, {
 			androidBridge: {},
 			Capacitor: {
-				PluginHeaders: [{ name: 'CapacitorHttp', methods: [{ name: 'post', rtype: 'promise' }] }],
+				PluginHeaders: headers,
 				nativePromise: (window as Window & { mockNativePost?: typeof nativePost }).mockNativePost,
 			},
 		});
-	});
+	}, Boolean(imageExport));
 }
 
 test('the packaged scripts use syntax supported by WebView 83', () => {
@@ -178,7 +184,6 @@ test('saves a token and opens a note from the direct Android shard', async ({ pa
 });
 
 test('Android retries a failed image, preserves its ENML and reopens it from the cache', async ({ page }) => {
-	const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64');
 	let attempts = 0;
 	const uploads: unknown[] = [];
 	await installBridge(page, (note) => {
@@ -198,12 +203,83 @@ test('Android retries a failed image, preserves its ENML and reopens it from the
 	await retry.click();
 	const image = page.locator('.body img');
 	await expect(image).toHaveJSProperty('naturalWidth', 1);
-	await expect(page.locator('.body')).toHaveText('Caption');
+	await expect(page.locator('.body')).toContainText('Caption');
 	await expect(retry).toHaveCount(0);
 	await page.reload();
 	await expect(image).toHaveJSProperty('naturalWidth', 1);
 	expect(attempts).toBe(2);
 	expect(uploads).toHaveLength(1);
+});
+
+test('Android saves and shares the original offline image without editing the note', async ({ page }) => {
+	const bytes = Buffer.concat([png, Buffer.alloc(300_000, 0xff)]);
+	let downloads = 0;
+	let staged = Buffer.alloc(0);
+	const exports: string[] = [];
+	const uploads: unknown[] = [];
+	await installBridge(page, (note) => {
+		uploads.push(note.get(3));
+		return 200;
+	}, () => {
+		downloads++;
+		return bytes;
+	}, (method, options) => {
+		if (method === 'write') {
+			expect(options.mime).toBe('image/png');
+			expect(options.offset).toBe(staged.length);
+			const chunk = Buffer.from(options.data, 'base64');
+			expect(chunk.length).toBeLessThan(bytes.length);
+			staged = Buffer.concat([staged, chunk]);
+			return;
+		}
+		expect(staged.equals(bytes)).toBe(true);
+		staged = Buffer.alloc(0);
+		exports.push(method);
+		if (method === 'save') return { saved: true };
+	});
+	await page.addInitScript((token) => localStorage.setItem('en_settings', JSON.stringify({ token })), token);
+	await page.goto('/');
+	await page.getByText('Android note').click();
+	await expect(page.locator('.body img')).toHaveJSProperty('naturalWidth', 1);
+	await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { value: false, configurable: true }));
+	await page.reload();
+	const save = page.getByRole('button', { name: 'Save image' });
+	const share = page.getByRole('button', { name: 'Share image' });
+	await expect(save).toHaveText('💾');
+	await expect(share).toHaveText('');
+	await share.locator('svg').click();
+	await expect.poll(() => exports).toEqual(['share']);
+	await save.click();
+	await expect(page.getByText('Image saved.')).toBeVisible();
+	expect(exports).toEqual(['share', 'save']);
+	expect(downloads).toBe(1);
+	await page.getByRole('button', { name: 'ENML' }).click();
+	await expect(page.locator('.enml-view pre')).toHaveText(`<en-note><div>${photo}Caption</div></en-note>`);
+	await page.goBack();
+	await page.evaluate(() => Reflect.deleteProperty(navigator, 'onLine'));
+	await page.getByLabel('Note title').fill('Renamed');
+	await expect.poll(() => uploads.length).toBe(1);
+	expect(uploads[0]).toMatch(/<en-note><div><en-media hash="[0-9a-f]+" type="image\/png"\/>Caption<\/div><\/en-note>$/);
+});
+
+test('Android allows a retry after a failed export and quietly cancels a save on a new photo', async ({ page }) => {
+	let saves = 0;
+	await installBridge(page, undefined, undefined, (method) => {
+		if (method === 'save') {
+			if (++saves === 1) throw new Error('No space');
+			return { saved: false };
+		}
+	});
+	await page.goto('/');
+	await page.getByRole('button', { name: 'New note' }).click();
+	await page.locator('input[type=file]').setInputFiles({ name: 'tiny.png', mimeType: 'image/png', buffer: png });
+	const save = page.getByRole('button', { name: 'Save image' });
+	await save.click();
+	await expect(page.getByText('Could not save image. Try again.')).toBeVisible();
+	await save.click();
+	await expect.poll(() => saves).toBe(2);
+	await expect(page.locator('.image-actions [role=status]')).toBeEmpty();
+	await expect(save).toBeEnabled();
 });
 
 test('Android shows the ENML sent to Evernote and Back returns to the same editor', async ({ page }) => {
